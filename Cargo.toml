@@ -4,7 +4,6 @@ version = "0.6.1"
 edition = "2024"
 description = "Status lights for coding agents on a SidePulse Pro, replacing its own software"
 repository = "https://github.com/mikestopcontinues/agent-leds"
-homepage = "https://github.com/mikestopcontinues/agent-leds"
 license = "MIT"
 readme = "README.md"
 keywords = ["sidepulse", "claude-code", "codex", "hooks", "macos"]

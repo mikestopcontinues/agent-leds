@@ -16,7 +16,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "@solidjs/web": "^2.0.6",
-    "hono": "^5.0.4",
+    "hono": "5.0.3",
     "solid-js": "^2.0.6"
   },
   "devDependencies": {
