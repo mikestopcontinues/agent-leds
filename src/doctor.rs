@@ -44,7 +44,7 @@ pub fn run() -> Result<()> {
             Harness::Claude => elsewhere("CLAUDE_CONFIG_DIR", &folders.claude, &here.claude, &home),
             Harness::Junie => elsewhere("JUNIE_HOME", &folders.junie, &here.junie, &home),
             Harness::Grok => elsewhere("GROK_HOME", &folders.grok, &here.grok, &home),
-            _ => None,
+            Harness::Codex | Harness::Cursor | Harness::OpenCode | Harness::Pi => None,
         };
         if let Some(problem) = problem {
             files = both(files, Err(anyhow::anyhow!(problem)));
@@ -163,6 +163,7 @@ fn queue(saved: &Result<Queue>, home: &Path) -> Result<String> {
                 .filter(|&harness| hook_bound(harness))
                 .map(Harness::title)
                 .collect();
+            #[expect(clippy::expect_used, reason = "at least one harness is hook-bound")]
             let (last, rest) = bound.split_last().expect("some harness is hook-bound");
             bail!(
                 "{path} cannot be read, so the daemon ignores it when it starts, and the \
@@ -237,7 +238,9 @@ fn files(source: &mut dyn Source, k: &dyn Kernel, saved: &Queue, home: &Path) ->
     let sessions = if hook_bound(harness) {
         let by = match harness {
             Harness::OpenCode | Harness::Pi => "its plugin",
-            _ => "its hooks",
+            Harness::Claude | Harness::Codex | Harness::Grok | Harness::Cursor | Harness::Junie => {
+                "its hooks"
+            }
         };
         sessions(
             &seeded.observations,
@@ -610,7 +613,7 @@ mod tests {
         let unreadable = |folder: &str| {
             let folder = home.join(folder);
             let mode = |mode| {
-                std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap()
+                std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
             };
             mode(0o000);
             let mut claude = source_of(Harness::Claude, home);

@@ -242,7 +242,9 @@ pub fn each_line(
             return Ok(());
         };
         tail.count(strange);
-        lines.iter().for_each(|line| each(line));
+        for line in &lines {
+            each(line);
+        }
         if !more {
             return Ok(());
         }
@@ -271,6 +273,10 @@ pub fn tail_back(
     let mut offered = 0;
     loop {
         let start = size.saturating_sub(window);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "window size is capped well below usize::MAX"
+        )]
         let mut earlier = vec![0; (begin - start) as usize];
         file.read_exact_at(&mut earlier, start)?;
         earlier.append(&mut bytes);
@@ -335,7 +341,9 @@ mod tests {
     fn lines(read: Lines) -> Vec<Vec<u8>> {
         match read {
             Lines::Read { lines, more: false } => lines,
-            other => panic!("expected the lines to the end, got {other:?}"),
+            other @ (Lines::Read { .. } | Lines::Replaced) => {
+                panic!("expected the lines to the end, got {other:?}")
+            }
         }
     }
 
@@ -493,6 +501,10 @@ mod tests {
     fn the_budget_leaves_more_to_read() {
         let (_folder, path) = log();
         let line = [b'z'; 1023];
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "READ_BUDGET / 1024 is small"
+        )]
         let count = (READ_BUDGET / 1024 + 10) as usize;
         let mut text = Vec::with_capacity(count * 1024);
         for _ in 0..count {

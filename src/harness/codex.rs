@@ -143,9 +143,10 @@ fn set_handler(group: &mut Table, place: usize, command: &str) {
             handlers.replace(place, handler(command));
         }
         Some(Item::ArrayOfTables(handlers)) => {
+            #[expect(clippy::expect_used, reason = "place came from owned() in this array")]
             let table = handlers.get_mut(place).expect("the handler is there");
             table.clear();
-            for (key, field) in handler(command).iter() {
+            for (key, field) in &handler(command) {
                 table[key] = value(field.clone());
             }
         }
@@ -227,6 +228,7 @@ fn register(config: &mut DocumentMut, path: &str, command: &str) -> Result<()> {
             Some((index, owned(group).into_iter().position(|ours| ours)?))
         });
         if let Some((group, place)) = ours {
+            #[expect(clippy::expect_used, reason = "group index came from searching groups")]
             let group = groups.get_mut(group).expect("the group is there");
             set_handler(group, place, command);
         } else {
@@ -636,15 +638,18 @@ trusted_hash = "sha256:7777"
             ("Interrupt", 0),
             ("SessionEnd", 0),
         ];
+        use std::fmt::Write;
         for (event, place) in events {
-            config += &format!(
+            let _ = write!(
+                config,
                 "\n[[hooks.{event}]]\n[[hooks.{event}.hooks]]\ntype = \"command\"\n\
                  command = \"/opt/homebrew/bin/agent-leds hook codex\"\ntimeout = 5\n\n\
                  [hooks.state.\"{PATH}:{}:{place}:0\"]\ntrusted_hash = \"sha256:{event}\"\n",
                 snake_case(event)
             );
         }
-        config += &format!(
+        let _ = write!(
+            config,
             "\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"later-tool\"\n\n\
              [hooks.state.\"{PATH}:stop:2:0\"]\ntrusted_hash = \"sha256:7777\"\n"
         );

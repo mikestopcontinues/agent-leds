@@ -225,7 +225,12 @@ fn wave(from: &Lights, to: &Lights, step_ms: u32) -> Vec<Frame> {
         if step <= position {
             from[position]
         } else {
-            to[position].scaled(((step - position - 1) as f64 / TAKES as f64).min(1.0))
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "step and TAKES are small LED strip indices"
+            )]
+            let factor = ((step - position - 1) as f64 / TAKES as f64).min(1.0);
+            to[position].scaled(factor.min(1.0))
         }
     };
 
@@ -246,10 +251,15 @@ fn wave(from: &Lights, to: &Lights, step_ms: u32) -> Vec<Frame> {
     let mut last = 0;
     ends.into_iter()
         .map(|step| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "step delta is bounded by LED strip length"
+            )]
+            let delta = (step - last) as u32;
             let frame = Frame {
                 lights: std::array::from_fn(|position| light(position, step)),
                 hold_ms: 0,
-                move_ms: step_ms * (step - last) as u32,
+                move_ms: step_ms * delta,
             };
             last = step;
             frame
@@ -651,8 +661,8 @@ mod tests {
     /// A snake that moves on a light in this long, with this tail brightness.
     fn rising(step_ms: u32, tail: f64) -> Snake {
         Snake {
-            step_ms,
             tail,
+            step_ms,
             ..Snake::default()
         }
     }

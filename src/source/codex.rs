@@ -683,7 +683,7 @@ fn marks(bytes: &[u8]) -> Option<Marks> {
         unread: HashMap<String, HashMap<String, Vec<String>>>,
     }
     let state: State = serde_json::from_slice(bytes).ok()?;
-    let unread = state.read.map(|read| read.unread).unwrap_or_default();
+    let unread = state.read.map_or_default(|read| read.unread);
     let lists = unread.into_iter().flat_map(|(account, hosts)| {
         let lists = hosts.into_iter();
         lists.map(move |(host, ids)| ((account.clone(), host), ids.into_iter().collect()))
@@ -783,6 +783,10 @@ fn rests(signals: &BTreeSet<Signal>) -> Phase {
 }
 
 /// What the files have said of one thread the user runs.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "thread tracks independent boolean flags from Codex files"
+)]
 struct Thread {
     /// When the lock was last taken: a process taking the thread writes it.
     taken: SystemTime,
@@ -965,6 +969,10 @@ impl Codex {
                 Ok(taken) if *taken == thread.taken => return Ok(false),
                 // Taken by another process, as a resume after a crash does:
                 // the one before is gone.
+                #[expect(
+                    clippy::match_same_arms,
+                    reason = "distinct lifecycle reasons for quit vs resumed"
+                )]
                 Ok(_) => {}
             }
             self.threads.remove(id);
@@ -1002,7 +1010,7 @@ impl Codex {
         }
         let start = taken
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs() as i64);
+            .map_or(0, |since| since.as_secs().cast_signed());
         // At the end until the rollout is read back.
         let tail = Tail::at_end(&rollout).map_err(|error| Unread::new(&rollout, error))?;
         out.push(Observation::new(
@@ -1096,7 +1104,12 @@ impl Codex {
             let goal = self.databases.goal(id, rest.started);
             if goal != rest.goal {
                 retell(id, thread, out, |thread| {
-                    thread.rest.as_mut().expect("rested").goal = goal;
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "retell runs only when thread.rest is Some"
+                    )]
+                    let rest = thread.rest.as_mut().expect("rested");
+                    rest.goal = goal;
                 });
             }
         }
@@ -1142,6 +1155,7 @@ impl Codex {
     /// written before the lock was taken is history of a process before this
     /// one, as after a resume or a crash, and says nothing.
     fn read_back(&mut self, id: &str, out: &mut Vec<Observation>) -> Result<(), Unread> {
+        #[expect(clippy::expect_used, reason = "read_back runs only after thread start")]
         let thread = self.threads.get_mut(id).expect("started");
         let start = thread.start;
         // Back to the last typed turn's start, or to what an earlier
@@ -1284,6 +1298,7 @@ fn says(
             tell(id, thread, Channel::File, [Signal::Prompted], out);
             return;
         }
+        #[expect(clippy::expect_used, reason = "caller verified thread is rested")]
         let end = thread.end().expect("rested");
         tell(id, thread, Channel::File, end, out);
     } else if record.is("event_msg", "turn_aborted") {
@@ -1369,7 +1384,15 @@ fn retell(
         Phase::Asked => Signal::TurnEndedAsking,
         Phase::Background => Signal::Backgrounded,
         Phase::Stopped if from == Phase::Background => Signal::BackgroundDone,
-        _ => return,
+        Phase::Gone
+        | Phase::Idle
+        | Phase::Working
+        | Phase::Unattended
+        | Phase::Blocked
+        | Phase::AskedRead
+        | Phase::Stopped
+        | Phase::StoppedRead
+        | Phase::Failed => return,
     };
     tell(id, thread, Channel::File, [signal], out);
 }
@@ -1423,13 +1446,17 @@ impl Source for Codex {
             if let Err(error) = self.read_back(&id, &mut Vec::new()) {
                 unread.push(error);
             }
+            #[expect(clippy::expect_used, reason = "thread was inserted immediately above")]
             let thread = self.threads.get_mut(&id).expect("followed");
             // Nothing is written while an approval waits, so one the hook
             // told before the daemon started may wait still: the first
             // record after says none does.
             thread.approval = thread.open && thread.question.is_none();
-            let turn = thread.turn.clone();
-            seeded.extend(thread.told.seeded(started, turn, |_| Channel::File));
+            seeded.extend(
+                thread
+                    .told
+                    .seeded(started, thread.turn.as_ref(), |_| Channel::File),
+            );
         }
         Ok(Seed {
             observations: seeded,
@@ -1449,26 +1476,23 @@ impl Source for Codex {
         };
         let mut goals = paths.is_none();
         let mut state = paths.is_none();
-        match paths {
-            Some(paths) => {
-                for path in paths {
-                    match self.changed_path(path) {
-                        Some(Changed::Lock(id)) => add(id, None),
-                        // A subagent's rollout, written as busily as the
-                        // thread it works for, is not looked at again.
-                        Some(Changed::Rollout(id, _)) if self.others.contains(&id) => {}
-                        Some(Changed::Rollout(id, path)) => add(id, Some(path)),
-                        Some(Changed::Goals) => goals = true,
-                        Some(Changed::State) => state = true,
-                        None => {}
-                    }
+        if let Some(paths) = paths {
+            for path in paths {
+                match self.changed_path(path) {
+                    Some(Changed::Lock(id)) => add(id, None),
+                    // A subagent's rollout, written as busily as the
+                    // thread it works for, is not looked at again.
+                    Some(Changed::Rollout(id, _)) if self.others.contains(&id) => {}
+                    Some(Changed::Rollout(id, path)) => add(id, Some(path)),
+                    Some(Changed::Goals) => goals = true,
+                    Some(Changed::State) => state = true,
+                    None => {}
                 }
             }
-            None => {
-                let tracked: Vec<String> = self.threads.keys().cloned().collect();
-                for id in self.locked_ids().into_iter().chain(tracked) {
-                    add(id, None);
-                }
+        } else {
+            let tracked: Vec<String> = self.threads.keys().cloned().collect();
+            for id in self.locked_ids().into_iter().chain(tracked) {
+                add(id, None);
             }
         }
         let mut out = Vec::new();
@@ -1605,7 +1629,15 @@ mod tests {
         let unread = |phase| match phase {
             Phase::StoppedRead => Phase::Stopped,
             Phase::AskedRead => Phase::Asked,
-            phase => phase,
+            phase @ (Phase::Gone
+            | Phase::Idle
+            | Phase::Working
+            | Phase::Unattended
+            | Phase::Background
+            | Phase::Blocked
+            | Phase::Asked
+            | Phase::Stopped
+            | Phase::Failed) => phase,
         };
         for name in fixture::names(Harness::Codex) {
             let replay = replay(&name);
@@ -1654,7 +1686,7 @@ mod tests {
     #[test]
     fn only_a_mark_taken_off_a_list_still_kept_is_a_look() {
         let list = |account: &str, host: &str, ids: &[&str]| {
-            let ids = ids.iter().map(|id| id.to_string()).collect();
+            let ids = ids.iter().map(std::string::ToString::to_string).collect();
             ((account.to_owned(), host.to_owned()), ids)
         };
         let before = Marks::from([
@@ -2083,7 +2115,12 @@ mod tests {
 
     #[test]
     fn only_text_the_user_wrote_makes_a_turn_theirs() {
-        let own = |texts: &[&str]| own(&texts.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let own = |texts: &[&str]| {
+            own(&texts
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>())
+        };
         assert!(own(&["Is the deploy done?"]));
         assert!(own(&[
             "<external_codex_apps_open_page>p</external_codex_apps_open_page>",

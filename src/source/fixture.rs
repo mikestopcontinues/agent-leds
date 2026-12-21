@@ -166,7 +166,11 @@ impl Step {
             | Step::Delete { delete: path }
             | Step::Lock { lock: path, .. }
             | Step::Sql { sql: path, .. } => Some(path),
-            _ => None,
+            Step::Hook { .. }
+            | Step::Alive { .. }
+            | Step::Exit { .. }
+            | Step::Unlock { .. }
+            | Step::Expect { .. } => None,
         }
     }
 }
@@ -260,7 +264,11 @@ impl Replay {
     fn write(&mut self, step: &Step) -> PathBuf {
         let text = |value: &Value| match value {
             Value::String(text) => text.clone(),
-            value => value.to_string(),
+            value @ (Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::Array(_)
+            | Value::Object(_)) => value.to_string(),
         };
         let path = self.home.path().join(step.file().expect("a file step"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -291,7 +299,7 @@ impl Replay {
                     .unwrap();
                 let at = at.as_deref().map_or_else(SystemTime::now, |at| {
                     let second = liveness::iso_second(at).expect("an ISO 8601 time");
-                    UNIX_EPOCH + Duration::from_secs(second as u64)
+                    UNIX_EPOCH + Duration::from_secs(second.cast_unsigned())
                 });
                 file.set_modified(at).unwrap();
                 self.kernel.locks.insert(path.clone());
@@ -312,7 +320,11 @@ impl Replay {
                 db.execute_batch(&statements)
                     .unwrap_or_else(|e| panic!("{}: {e}: {statements}", self.name));
             }
-            _ => unreachable!(),
+            Step::Hook { .. }
+            | Step::Alive { .. }
+            | Step::Exit { .. }
+            | Step::Unlock { .. }
+            | Step::Expect { .. } => unreachable!(),
         }
         path
     }
@@ -330,7 +342,13 @@ impl Replay {
             Step::Unlock { unlock } => {
                 self.kernel.locks.remove(&home.join(unlock));
             }
-            _ => unreachable!(),
+            Step::Append { .. }
+            | Step::Write { .. }
+            | Step::Delete { .. }
+            | Step::Sql { .. }
+            | Step::Hook { .. }
+            | Step::Lock { .. }
+            | Step::Expect { .. } => unreachable!(),
         }
     }
 
@@ -378,11 +396,15 @@ impl Replay {
         match step {
             Step::Expect { .. } => unreachable!("an expect makes no change"),
             Step::Hook { hook, ancestry } => source.hook(&self.kernel, &self.hook(hook, ancestry)),
-            step if step.file().is_some() => {
+            step @ (Step::Append { .. }
+            | Step::Write { .. }
+            | Step::Delete { .. }
+            | Step::Sql { .. }
+            | Step::Lock { .. }) => {
                 let path = self.write(step);
                 changed(source, &self.kernel, Some(&[path]))
             }
-            step => {
+            step @ (Step::Alive { .. } | Step::Exit { .. } | Step::Unlock { .. }) => {
                 self.kernel(step);
                 self.sweep()
             }
@@ -446,7 +468,15 @@ pub fn replay(harness: Harness, name: &str) -> Replay {
                 differs.clear();
                 continue;
             }
-            step => replay.step(source.as_mut(), step),
+            step @ (Step::Append { .. }
+            | Step::Write { .. }
+            | Step::Delete { .. }
+            | Step::Sql { .. }
+            | Step::Hook { .. }
+            | Step::Alive { .. }
+            | Step::Exit { .. }
+            | Step::Lock { .. }
+            | Step::Unlock { .. }) => replay.step(source.as_mut(), step),
         };
         since.extend(replay.take(observations, number));
         let again = source.changed(&replay.kernel, None);
@@ -544,7 +574,15 @@ fn untold(fixture: &Fixture, number: usize) -> Option<usize> {
     let mut after = fixture.steps.iter().enumerate().skip(number);
     let (index, restart) = after.find_map(|(index, step)| match step {
         Step::Expect { restart, .. } => Some((index, restart.is_some())),
-        _ => None,
+        Step::Append { .. }
+        | Step::Write { .. }
+        | Step::Delete { .. }
+        | Step::Sql { .. }
+        | Step::Hook { .. }
+        | Step::Alive { .. }
+        | Step::Exit { .. }
+        | Step::Lock { .. }
+        | Step::Unlock { .. } => None,
     })?;
     restart.then_some(index + 1)
 }
@@ -563,7 +601,7 @@ fn at_home(payload: &Value, home: &Path) -> Value {
                 .map(|(name, value)| (name.clone(), at_home(value, home)))
                 .collect(),
         ),
-        _ => payload.clone(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => payload.clone(),
     }
 }
 
@@ -602,7 +640,15 @@ fn coalesce(harness: Harness, name: &str, fixture: &Fixture) -> BTreeMap<Key, Ph
             Step::Hook { hook, ancestry } => {
                 source.hook(&replay.kernel, &replay.hook(hook, ancestry))
             }
-            step => {
+            step @ (Step::Append { .. }
+            | Step::Write { .. }
+            | Step::Delete { .. }
+            | Step::Sql { .. }
+            | Step::Alive { .. }
+            | Step::Exit { .. }
+            | Step::Lock { .. }
+            | Step::Unlock { .. }
+            | Step::Expect { .. }) => {
                 replay.kernel(step);
                 replay.sweep()
             }
@@ -739,7 +785,7 @@ mod tests {
         });
         match declared.evidence {
             Evidence::Inferred if seen => format!("{name}.inferred"),
-            _ => name,
+            Evidence::Observed | Evidence::Inferred => name,
         }
     }
 
@@ -867,7 +913,9 @@ mod tests {
             // OpenCode's plugin names the event it passes on, and Pi's
             // extension passes on Pi's own name for it.
             Harness::OpenCode | Harness::Pi => named("event"),
-            _ => named("hook_event_name"),
+            Harness::Claude | Harness::Codex | Harness::Cursor | Harness::Junie => {
+                named("hook_event_name")
+            }
         }
     }
 

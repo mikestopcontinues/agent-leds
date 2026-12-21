@@ -50,7 +50,9 @@ pub fn install(folder: &Path, exe: &Path) -> Result<()> {
 /// Grok runs them all.
 pub fn hooks(folder: &Path) -> Result<Vec<(String, String)>> {
     let folder = folder.join(FILE);
-    let folder = folder.parent().expect("the file is in a folder");
+    let Some(folder) = folder.parent() else {
+        return Ok(Vec::new());
+    };
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Ok(Vec::new());
     };

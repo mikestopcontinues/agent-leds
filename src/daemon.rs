@@ -73,7 +73,7 @@ trait World {
     /// as an upgrade does.
     fn replaced(&self) -> bool;
     /// What the harnesses' sources read.
-    fn read(&mut self, what: Read) -> Vec<Observation>;
+    fn read(&mut self, what: &Read) -> Vec<Observation>;
     /// Whether the process behind a session still runs.
     fn alive(&mut self, liveness: &Liveness) -> bool;
     /// Whether a source left bytes unread at its read budget.
@@ -128,6 +128,10 @@ impl World for System {
     }
 
     fn now_ms(&self) -> u64 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Unix epoch milliseconds fit in u64 for ~584 million years"
+        )]
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as u64)
@@ -138,6 +142,10 @@ impl World for System {
     }
 
     fn save_queue(&mut self, queue: &Queue) {
+        #[expect(
+            clippy::expect_used,
+            reason = "Queue contains only JSON-serializable plain data"
+        )]
         let saved = serde_json::to_string(queue).expect("a queue is plain data");
         if let Err(error) = files::replace(&queue_path(), &saved) {
             eprintln!("agent-leds: could not save the queue: {error:#}");
@@ -155,7 +163,7 @@ impl World for System {
         now.is_some() && now != self.started_from
     }
 
-    fn read(&mut self, what: Read) -> Vec<Observation> {
+    fn read(&mut self, what: &Read) -> Vec<Observation> {
         self.sources.read(what)
     }
 
@@ -252,13 +260,13 @@ fn listen(requests: Sender<Input>) -> Result<()> {
         for stream in listener.incoming().flatten() {
             let requests = requests.clone();
             thread::spawn(move || {
-                ipc::serve(stream, |request| {
+                ipc::serve(&stream, |request| {
                     let (answer, answered) = mpsc::channel();
                     requests
                         .send(Input::Request(request, answer))
                         .context("the daemon is shutting down")?;
                     answered.recv().context("the daemon is shutting down")?
-                })
+                });
             });
         }
     });
@@ -270,6 +278,11 @@ fn held_ms(seconds: f64) -> Result<u64> {
     if !(seconds > 0.0 && seconds <= 3600.0) {
         bail!("show it for between 0 and 3600 seconds");
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "seconds is validated to be within (0.0, 3600.0]"
+    )]
     Ok((seconds * 1000.0) as u64)
 }
 
@@ -292,7 +305,7 @@ impl<W: World> Daemon<W> {
             logged: HashSet::new(),
             overlaps: BTreeMap::new(),
         };
-        let seeded = daemon.world.read(Read::Seed(&saved.bound()));
+        let seeded = daemon.world.read(&Read::Seed(&saved.bound()));
         for o in seeded {
             daemon.apply(&o);
         }
@@ -303,7 +316,6 @@ impl<W: World> Daemon<W> {
     /// When the loop must next wake by itself.
     fn deadline(&self) -> Instant {
         [
-            Some(self.next_check),
             self.player.deadline(),
             // Looking is only needed while something is unread, or while a
             // session's process may end without a word.
@@ -313,8 +325,7 @@ impl<W: World> Daemon<W> {
         ]
         .into_iter()
         .flatten()
-        .min()
-        .expect("a check is always due")
+        .fold(self.next_check, Instant::min)
     }
 
     /// Handles what arrived since the loop last woke. The files are read
@@ -331,17 +342,17 @@ impl<W: World> Daemon<W> {
             }
         }
         if rescan {
-            let read = self.world.read(Read::All);
+            let read = self.world.read(&Read::All);
             self.observe(read);
         } else if !files.is_empty() {
             files.sort();
             files.dedup();
-            let read = self.world.read(Read::Paths(&files));
+            let read = self.world.read(&Read::Paths(&files));
             self.observe(read);
         } else if self.world.behind() {
             // Each tail is read once between animation steps, so what a read
             // of files leaves unread waits for the next wake.
-            let read = self.world.read(Read::Behind);
+            let read = self.world.read(&Read::Behind);
             self.observe(read);
         }
         for (request, reply) in requests {
@@ -352,7 +363,7 @@ impl<W: World> Daemon<W> {
     fn handle(&mut self, request: Request) -> Result<Value> {
         match request {
             Request::Hook(hook) => {
-                let told = self.world.read(Read::Hook(&hook));
+                let told = self.world.read(&Read::Hook(&hook));
                 self.observe(told);
                 Ok(Value::Null)
             }
@@ -560,7 +571,7 @@ impl<W: World> Daemon<W> {
         };
         let due = self.queue.due(now, expiry);
         self.observe(due);
-        let found = self.world.read(Read::Roots);
+        let found = self.world.read(&Read::Roots);
         self.observe(found);
         match self.world.uptime_ms() {
             Ok(uptime) => {
@@ -708,7 +719,7 @@ mod tests {
             self.replaced
         }
 
-        fn read(&mut self, what: Read) -> Vec<Observation> {
+        fn read(&mut self, what: &Read) -> Vec<Observation> {
             let (asked, found) = match what {
                 Read::Seed(_) => ("seed", std::mem::take(&mut self.seed)),
                 Read::Roots => ("roots", Vec::new()),
@@ -754,6 +765,11 @@ mod tests {
     }
 
     fn process(session: &str) -> Liveness {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "test fixture uses short session name length as synthetic PID"
+        )]
         Liveness::Process {
             pid: session.len() as i32,
             start: StartCheck::Second(1),

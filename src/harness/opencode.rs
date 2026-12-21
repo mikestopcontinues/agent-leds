@@ -40,7 +40,8 @@ pub fn check(home: &Path, exe: &Path) -> Result<()> {
         .duration_since(UNIX_EPOCH)?
         .as_secs();
     if let Some((time, cause)) = failure(&text, &plugin.to_string_lossy())
-        && liveness::iso_second(&time).is_some_and(|second| second >= written as i64)
+        && liveness::iso_second(&time)
+            .is_some_and(|second| u64::try_from(second).is_ok_and(|second| second >= written))
     {
         bail!(
             "OpenCode could not load ~/{} at {time}: {cause}",
@@ -110,7 +111,7 @@ mod tests {
 
     /// What the plugin passes on of OpenCode 1.x's events, which 1.x hands
     /// to `server`'s `event`.
-    fn passed(events: Value) -> (Vec<(i32, Value)>, i32) {
+    fn passed(events: &Value) -> (Vec<(i32, Value)>, i32) {
         let (payloads, pid) = run(&format!(
             "const hooks = await plugin.server({{ directory: '/Users/me/Code/app' }});\n\
              for (const event of {events}) await hooks.event({{ event }});\n\
@@ -121,7 +122,7 @@ mod tests {
 
     /// What the plugin passes on of OpenCode 2.x's events, which 2.x
     /// streams to `setup` from `event.subscribe`, and the types it asks for.
-    fn streamed(events: Value) -> (Vec<(i32, Value)>, Value) {
+    fn streamed(events: &Value) -> (Vec<(i32, Value)>, Value) {
         run(&format!(
             "let types;\n\
              const subscribe = (options) => {{\n\
@@ -189,7 +190,7 @@ mod tests {
     #[test]
     fn the_plugin_passes_on_a_run_once_with_its_own_pid_and_what_the_database_does_not_record() {
         let session = "ses_e23f20dc0ffe0K5UEiYZ4lxHfx";
-        let (payloads, pid) = passed(json!([
+        let (payloads, pid) = passed(&json!([
             status(session, "busy"),
             status(session, "busy"),
             { "type": "message.updated", "properties": { "info": { "id": "msg_1", "sessionID": session, "role": "assistant" } } },
@@ -226,10 +227,10 @@ mod tests {
             .iter()
             .map(|payload| payload["event"].as_str().unwrap())
             .collect();
-        events.sort();
+        events.sort_unstable();
         events.dedup();
         let mut hooks = HOOKS.to_vec();
-        hooks.sort();
+        hooks.sort_unstable();
         assert_eq!(events, hooks);
     }
 
@@ -239,7 +240,7 @@ mod tests {
     fn the_plugin_passes_on_only_an_error_that_ends_the_run() {
         let session = "ses_e23ee5772ffeEVRcj47R02tvbh";
         let error = |name: &str, message: &str| json!({ "type": "session.error", "properties": { "sessionID": session, "error": { "name": name, "data": { "message": message } } } });
-        let (payloads, pid) = passed(json!([
+        let (payloads, pid) = passed(&json!([
             // A file the prompt names cannot be read; the run goes on.
             error("UnknownError", "ENOENT: no such file or directory"),
             status(session, "busy"),
@@ -269,7 +270,7 @@ mod tests {
         let session = "ses_e202ce171ffeQ3yI7wCxTO328I";
         let child = "ses_e202904f4ffegKoZPcGV7jVtmD";
         let event = |kind: &str, data: Value| json!({ "id": "evt_1dfd31eb9001", "created": 1794756517563u64, "type": kind, "data": data });
-        let (payloads, types) = streamed(json!([
+        let (payloads, types) = streamed(&json!([
             event("session.execution.started", json!({ "sessionID": session })),
             event(
                 "session.tool.called",
@@ -324,7 +325,7 @@ mod tests {
     fn the_plugin_passes_on_a_run_the_2x_service_resumes_at_its_first_step() {
         let child = "ses_e202904f4ffegKoZPcGV7jVtmD";
         let step = |id: &str, message: &str| json!({ "id": id, "created": 1794757049964u64, "type": "session.step.started", "data": { "sessionID": child, "assistantMessageID": message, "agent": "general", "started": 1794757048942u64 } });
-        let (payloads, _) = streamed(json!([
+        let (payloads, _) = streamed(&json!([
             {
                 "id": "evt_1dfdb5d2d001xl4dd8OveOHjGx", "created": 1794757057837u64, "type": "permission.replied",
                 "data": { "sessionID": child, "requestID": "per_1dfd7541c0015QcrFxQOtvhQPa", "reply": "once" }
@@ -371,7 +372,7 @@ mod tests {
         fs::create_dir_all(log.parent().unwrap()).unwrap();
         PLUGIN.install(home, exe).unwrap();
         let at = |time: &str| {
-            let second = liveness::iso_second(time).unwrap() as u64;
+            let second = u64::try_from(liveness::iso_second(time).unwrap()).unwrap();
             let file = fs::File::options().write(true).open(&plugin).unwrap();
             file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(second))
                 .unwrap();
@@ -401,7 +402,7 @@ mod tests {
     #[test]
     fn the_plugin_passes_on_a_subagent_s_events_under_its_own_session() {
         let child = "ses_e23ed2339ffeTL0ywE5nig2JRH";
-        let (payloads, _) = passed(json!([
+        let (payloads, _) = passed(&json!([
             status(child, "busy"),
             { "type": "permission.asked", "properties": { "id": "per_1dc12e08e001fRVLcMJg4fWfpR", "sessionID": child, "permission": "bash" } },
         ]));

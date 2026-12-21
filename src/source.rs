@@ -311,9 +311,9 @@ impl Told {
     /// observations that start it, on `turn`, then each signal `current`
     /// gives, through the channel `channel` names for it, all of them quiet.
     pub fn seeded(
-        &self,
+        self,
         started: Vec<Observation>,
-        turn: Option<TurnKey>,
+        turn: Option<&TurnKey>,
         channel: impl Fn(Signal) -> Channel,
     ) -> Vec<Observation> {
         let Some(key) = started.first().map(|o| o.key.clone()) else {
@@ -325,7 +325,7 @@ impl Told {
         });
         let mut seeded: Vec<Observation> = started.into_iter().chain(current).collect();
         for o in &mut seeded {
-            o.turn = turn.clone();
+            o.turn = turn.cloned();
             o.quiet = true;
         }
         seeded
@@ -336,16 +336,21 @@ impl Told {
     /// never holds one of its own; and for a phase its last move went back
     /// to, by way of that move, so a restart can take the saved session
     /// back to what it held, as it was read or dismissed.
-    pub fn current(&self) -> Vec<Signal> {
+    pub fn current(self) -> Vec<Signal> {
         if let Some((from, on)) = self.back {
-            let mut path = Told {
-                back: None,
-                ..*self
-            }
-            .current();
+            let mut path = Told { back: None, ..self }.current();
             let entered = match from {
                 Phase::Blocked => self.wait,
-                _ => Signal::Woke,
+                Phase::Gone
+                | Phase::Idle
+                | Phase::Working
+                | Phase::Unattended
+                | Phase::Background
+                | Phase::Asked
+                | Phase::AskedRead
+                | Phase::Stopped
+                | Phase::StoppedRead
+                | Phase::Failed => Signal::Woke,
             };
             path.extend([entered, on]);
             return path;
@@ -355,7 +360,7 @@ impl Told {
                 phase: self.held.unwrap_or(Phase::Idle),
                 held: None,
                 back: None,
-                ..*self
+                ..self
             };
             let mut path = held.current();
             path.extend_from_slice(last);
@@ -428,6 +433,10 @@ pub fn all(home: &Path, folders: &Folders) -> Vec<Box<dyn Source>> {
 
 /// The source of `harness`, made as `all` makes it.
 pub fn of(harness: Harness, home: &Path, folders: &Folders) -> Box<dyn Source> {
+    #[expect(
+        clippy::expect_used,
+        reason = "all() includes a Source for every Harness variant"
+    )]
     all(home, folders)
         .into_iter()
         .find(|source| source.harness() == harness)
@@ -521,7 +530,7 @@ impl Sources {
 
     /// What the sources say after `what`, and logs what they could not
     /// make sense of.
-    pub fn read(&mut self, what: Read) -> Vec<Observation> {
+    pub fn read(&mut self, what: &Read) -> Vec<Observation> {
         let read = self.gather(what);
         for said in self.strange() {
             eprintln!("agent-leds: {said}");
@@ -549,7 +558,7 @@ impl Sources {
         said
     }
 
-    fn gather(&mut self, what: Read) -> Vec<Observation> {
+    fn gather(&mut self, what: &Read) -> Vec<Observation> {
         let kernel = &self.kernel;
         match what {
             Read::Seed(bound) => {
@@ -574,15 +583,16 @@ impl Sources {
             }
             Read::Paths(paths) => {
                 let mut routed: Vec<Vec<PathBuf>> = vec![Vec::new(); self.sources.len()];
-                for path in paths {
+                for path in *paths {
                     let watched = self
                         .watched
                         .iter()
                         .filter(|watched| watched.holds(path))
                         .max_by_key(|watched| watched.canonical.as_os_str().len());
                     // The paths come sorted and once each.
-                    if let Some(watched) = watched {
-                        let relative = path.strip_prefix(&watched.canonical).expect("a prefix");
+                    if let Some(watched) = watched
+                        && let Ok(relative) = path.strip_prefix(&watched.canonical)
+                    {
                         routed[watched.index].push(watched.root.join(relative));
                     }
                 }
@@ -614,7 +624,7 @@ impl Sources {
                     }
                 }
                 // A hook can name a folder that was not there before.
-                told.extend(self.gather(Read::Roots));
+                told.extend(self.gather(&Read::Roots));
                 told
             }
             Read::Behind => {
@@ -629,7 +639,7 @@ impl Sources {
             }
             // Watching a new root restarts the watcher's stream for every
             // root, which drops what changed under any of them meanwhile.
-            Read::Roots if self.watch() => self.gather(Read::All),
+            Read::Roots if self.watch() => self.gather(&Read::All),
             Read::Roots => Vec::new(),
         }
     }
@@ -789,8 +799,8 @@ mod tests {
                 return true;
             }
             match inputs.recv_timeout(Duration::from_millis(200)) {
-                Ok(Input::Files(paths)) => drop(sources.read(Read::Paths(&paths))),
-                Ok(Input::Rescan) => drop(sources.read(Read::All)),
+                Ok(Input::Files(paths)) => drop(sources.read(&Read::Paths(&paths))),
+                Ok(Input::Rescan) => drop(sources.read(&Read::All)),
                 _ => {}
             }
         }
@@ -955,10 +965,10 @@ mod tests {
                 .map(|s| s.lock().unwrap().rescans)
                 .collect::<Vec<_>>()
         };
-        sources.read(Read::Roots);
+        sources.read(&Read::Roots);
         assert_eq!(rescans(), [0, 0]);
         std::fs::create_dir(&late).unwrap();
-        sources.read(Read::Roots);
+        sources.read(&Read::Roots);
         assert_eq!(rescans(), [1, 1]);
     }
 
@@ -977,8 +987,8 @@ mod tests {
         let (sender, _inputs) = mpsc::channel();
         let mut sources = Sources::start(vec![Box::new(source)], sender).unwrap();
         let changed = folder.path().canonicalize().unwrap().join("1.json");
-        sources.read(Read::Paths(&[changed]));
-        sources.read(Read::Behind);
+        sources.read(&Read::Paths(&[changed]));
+        sources.read(&Read::Behind);
         let seen = seen.lock().unwrap();
         assert_eq!(seen.rescans, 0);
         assert_eq!(

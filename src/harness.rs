@@ -102,6 +102,10 @@ impl Harness {
     /// The command the harness runs on each hook event, through a shell.
     fn command(self, exe: &Path) -> String {
         let exe = exe.to_string_lossy();
+        #[expect(
+            clippy::expect_used,
+            reason = "Unix filesystem paths cannot contain NUL bytes"
+        )]
         shlex::try_join([exe.as_ref(), "hook", self.name()]).expect("a path holds no NUL")
     }
 
@@ -153,7 +157,8 @@ impl Harness {
         match self {
             Harness::OpenCode => return opencode::check(home, exe),
             Harness::Pi => return pi::PLUGIN.check(home, exe),
-            _ => {}
+            Harness::Claude | Harness::Codex | Harness::Grok | Harness::Cursor | Harness::Junie => {
+            }
         }
         let hooks = self.hooks(home, folders)?;
         let ours: Vec<&(String, String)> =
@@ -239,7 +244,7 @@ impl Harness {
                  it runs unless disabled in Grok's /hooks, which doctor cannot see"
             }
             Harness::OpenCode | Harness::Pi => "plugin installed",
-            _ => "hooks registered",
+            Harness::Codex | Harness::Cursor => "hooks registered",
         }
     }
 
@@ -322,7 +327,9 @@ pub fn in_use(harness: Harness, home: &Path, folders: &Folders) -> bool {
         Harness::Claude => folders.claude.is_dir() || here.claude.is_dir(),
         Harness::Junie => folders.junie.is_dir() || here.junie.is_dir(),
         Harness::Grok => folders.grok.is_dir() || here.grok.is_dir(),
-        _ => at_home(home, harness),
+        Harness::Codex | Harness::Cursor | Harness::OpenCode | Harness::Pi => {
+            at_home(home, harness)
+        }
     }
 }
 
@@ -387,6 +394,10 @@ pub struct Plugin {
 impl Plugin {
     /// The plugin, set to run `exe`.
     fn text(&self, exe: &Path) -> String {
+        #[expect(
+            clippy::expect_used,
+            reason = "a UTF-8 string always serializes to JSON"
+        )]
         let exe = serde_json::to_string(&exe.to_string_lossy()).expect("a string is JSON");
         self.source.replacen("\"__AGENT_LEDS__\"", &exe, 1)
     }

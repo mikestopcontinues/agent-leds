@@ -332,8 +332,13 @@ impl Session {
             Liveness::Process {
                 start: StartCheck::ExactUs(us),
                 ..
-            } => (us / 1_000_000) as i64,
-            _ => i64::MIN,
+            } => (us / 1_000_000).cast_signed(),
+            Liveness::Process {
+                start: StartCheck::Second(_) | StartCheck::NotAfterMs(_),
+                ..
+            }
+            | Liveness::Lock { .. }
+            | Liveness::Any(_) => i64::MIN,
         };
         Session {
             liveness,
@@ -450,7 +455,12 @@ impl Pi {
             .is_some_and(|session| session.file.is_none())
         {
             let file = self.find(id);
-            self.sessions.get_mut(id).expect("tracked").file = file;
+            #[expect(
+                clippy::expect_used,
+                reason = "session stays tracked while finding file"
+            )]
+            let session = self.sessions.get_mut(id).expect("tracked");
+            session.file = file;
         }
         let Some(session) = self.sessions.get_mut(id) else {
             return;
@@ -485,9 +495,13 @@ impl Pi {
 
     /// What one entry says, each fact a signal of its own.
     fn entry(&mut self, id: &str, entry: &Entry, out: &mut Vec<Observation>) {
+        #[expect(
+            clippy::expect_used,
+            reason = "entry is only called for tracked sessions"
+        )]
         let session = self.sessions.get_mut(id).expect("tracked");
         if entry.kind == "session" {
-            session.made = entry.timestamp.clone();
+            session.made.clone_from(&entry.timestamp);
             return;
         }
         if !entry.is_message() {
@@ -545,6 +559,7 @@ impl Pi {
                 .collect();
             left.sort();
             for other in left {
+                #[expect(clippy::expect_used, reason = "other was collected from self.sessions")]
                 let mut session = self.sessions.remove(&other).expect("tracked");
                 tell(&other, &mut session, Channel::Hook, [Signal::Ended], out);
             }
@@ -583,6 +598,10 @@ impl Pi {
     /// turn began.
     fn seed_file(&mut self, id: &str, path: &Path) -> io::Result<()> {
         if let Some(header) = header(path)? {
+            #[expect(
+                clippy::expect_used,
+                reason = "seed_file is called after session start"
+            )]
             let session = self.sessions.get_mut(id).expect("seeded");
             session.made = header.timestamp;
             session.cwd = header.cwd.unwrap_or_default();
@@ -593,7 +612,12 @@ impl Pi {
             .iter()
             .filter_map(|line| Entry::counted(line, strange))
             .collect();
-        self.sessions.get_mut(id).expect("seeded").tail = Some(tail);
+        #[expect(
+            clippy::expect_used,
+            reason = "seed_file is called after session start"
+        )]
+        let session = self.sessions.get_mut(id).expect("seeded");
+        session.tail = Some(tail);
         let mut history = Vec::new();
         // A tail that holds no prompt starts in a run, which its first reply
         // tells as a run no prompt began.
@@ -668,9 +692,11 @@ impl Source for Pi {
             {
                 // The session is still followed, from what it writes next.
                 unread.push(Unread::new(&file, error));
+                #[expect(clippy::expect_used, reason = "session was inserted before seeding")]
                 let session = self.sessions.get_mut(id).expect("seeded");
                 session.tail = Tail::at_end(&file).ok();
             }
+            #[expect(clippy::expect_used, reason = "session was inserted before seeding")]
             let session = self.sessions.get_mut(id).expect("seeded");
             // Nothing is written while a dialog is open, so one the extension
             // told before the daemon started may be open still: the first
@@ -690,7 +716,7 @@ impl Source for Pi {
             seeded.extend(
                 session
                     .told
-                    .seeded(vec![started], session.turn.clone(), channel),
+                    .seeded(vec![started], session.turn.as_ref(), channel),
             );
         }
         Ok(Seed {
@@ -860,8 +886,12 @@ mod tests {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         // This process, alive since before now, so that nothing in the files
         // is history.
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "test clock millis fit in u64"
+        )]
         let running = Liveness::Process {
-            pid: std::process::id() as i32,
+            pid: std::process::id().cast_signed(),
             start: StartCheck::NotAfterMs(now.as_millis() as u64),
         };
         let bound: Vec<(String, Liveness)> = files
@@ -1041,7 +1071,7 @@ mod tests {
     }
 
     /// A hook as our extension runs it, straight under the Pi process.
-    fn start(pid: i32, file: Option<PathBuf>) -> Hook {
+    fn start(pid: i32, file: Option<&Path>) -> Hook {
         Hook {
             harness: Harness::Pi,
             payload: json!({
@@ -1067,7 +1097,7 @@ mod tests {
         let mut pi = Pi::new(home.path());
         let file =
             folder.join("2026-11-15T12-22-27-824Z_01a1df28-aef0-7086-ae19-601efb920365.jsonl");
-        pi.hook(&liveness::System, &start(79128, Some(file)));
+        pi.hook(&liveness::System, &start(79128, Some(&file)));
         assert_eq!(pi.roots(), [pi.sessions_dir.clone(), folder]);
     }
 
@@ -1077,8 +1107,12 @@ mod tests {
         let mut pi = Pi::new(home.path());
         let id = "01a1df28-8760-7cc5-95aa-023c234bc57e";
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "test clock millis fit in u64"
+        )]
         let running = Liveness::Process {
-            pid: std::process::id() as i32,
+            pid: std::process::id().cast_signed(),
             start: StartCheck::NotAfterMs(now.as_millis() as u64),
         };
         // agent_start bound it, and the daemon restarted before Pi 0.84.4
@@ -1096,7 +1130,11 @@ mod tests {
             json!({"type": "message", "id": "f83585eb", "timestamp": "2026-11-15T12:22:19.050Z", "message": {"role": "user", "content": [{"type": "text", "text": "Reply with just the word ready."}]}}),
             json!({"type": "message", "id": "fbdad335", "timestamp": "2026-11-15T12:22:19.069Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "ready"}], "stopReason": "stop"}}),
         ];
-        let text: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
+        let text = entries.iter().fold(String::new(), |mut acc, entry| {
+            use std::fmt::Write;
+            let _ = writeln!(acc, "{entry}");
+            acc
+        });
         fs::write(&file, text).unwrap();
         let read = pi.changed(&liveness::System, Some(&[file]));
         let signals: Vec<_> = read.iter().map(|o| o.event.signals()).collect();
@@ -1111,7 +1149,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let mut pi = Pi::new(home.path());
         let file = home.path().join(".pi/agent/sessions/--a--/x.jsonl");
-        let told = pi.hook(&liveness::System, &start(1, Some(file)));
+        let told = pi.hook(&liveness::System, &start(1, Some(&file)));
         assert!(told.is_empty());
         assert!(pi.sessions.is_empty());
     }

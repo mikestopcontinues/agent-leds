@@ -150,10 +150,10 @@ fn account_home() -> PathBuf {
     let status = unsafe {
         libc::getpwuid_r(
             libc::getuid(),
-            &mut record,
+            &raw mut record,
             buffer.as_mut_ptr(),
             buffer.len(),
-            &mut found,
+            &raw mut found,
         )
     };
     if status != 0 || found.is_null() || record.pw_dir.is_null() {
@@ -603,6 +603,7 @@ impl Junie {
             && let Err(error) = self.read_back(id, &log, since, &mut read)
         {
             unread = Some(Unread::new(&log, error));
+            #[expect(clippy::expect_used, reason = "session was inserted immediately above")]
             let session = self.sessions.get_mut(id).expect("just started");
             session.log = Tail::at_end(&log).ok();
         }
@@ -618,8 +619,11 @@ impl Junie {
             session.turn.clone(),
         );
         if seeding {
-            let turn = session.turn.clone();
-            out.extend(session.told.seeded(vec![started], turn, |_| Channel::File));
+            out.extend(
+                session
+                    .told
+                    .seeded(vec![started], session.turn.as_ref(), |_| Channel::File),
+            );
         } else {
             out.push(started);
             out.extend(read);
@@ -656,6 +660,10 @@ impl Junie {
                 .position(|record| record.starts_turn() && !record.before(start));
             records.drain(..first.unwrap_or(records.len()));
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "session stays tracked throughout seeding"
+        )]
         let session = self.sessions.get_mut(id).expect("started");
         session.log = Some(tail);
         // A task's work without its start: the task began further back.
@@ -702,13 +710,17 @@ impl Junie {
     /// What one line of the log says. A task's cancel and result are told
     /// with its end, which Junie writes after each of them.
     fn record(&mut self, id: &str, record: &Record, out: &mut Vec<Observation>) {
+        #[expect(
+            clippy::expect_used,
+            reason = "record is only called for tracked sessions"
+        )]
         let session = self.sessions.get_mut(id).expect("tracked");
         match record.kind.as_str() {
             // A prompt typed while a task runs steers it, or starts the next
             // task once it ends.
             "UserPromptEvent" if record.follows_up() => {
                 let task = session.task.get_or_insert_with(Task::default);
-                task.follow_up = record.request_id.clone();
+                task.follow_up.clone_from(&record.request_id);
                 tell(id, session, [Signal::Prompted], out);
             }
             "UserPromptEvent" => {
@@ -782,6 +794,10 @@ impl Junie {
 }
 
 /// Tells the end of a task, from what it said of itself.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "consumes the finished task from session.task.take()"
+)]
 fn end(id: &str, session: &mut Session, task: Task, out: &mut Vec<Observation>) {
     session.waiting.clear();
     let mut end = BTreeSet::from([Signal::TurnEnded]);
@@ -819,13 +835,13 @@ fn update(id: &str, session: &mut Session, record: &Record, out: &mut Vec<Observ
     match block.kind.as_str() {
         "ResultBlockUpdatedEvent" => {
             if let (Some(task), Some(result)) = (&mut session.task, &block.result) {
-                task.result = result.clone();
+                task.result.clone_from(result);
             }
         }
         "CurrentDirectoryUpdatedEvent" => {
             let folder = block.current_directory.as_deref().unwrap_or_default();
             if !folder.is_empty() && folder != session.cwd {
-                session.cwd = folder.to_owned();
+                folder.clone_into(&mut session.cwd);
                 out.push(Observation::new(
                     Harness::Junie,
                     id,
@@ -856,6 +872,10 @@ fn update(id: &str, session: &mut Session, record: &Record, out: &mut Vec<Observ
 /// When a file was created, in Unix milliseconds.
 fn created_ms(path: &Path) -> io::Result<u64> {
     let created = fs::metadata(path)?.created()?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Unix epoch milliseconds fit in u64 for ~584 million years"
+    )]
     Ok(created
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64))
@@ -920,13 +940,12 @@ impl Source for Junie {
         if paths.is_none() || !sidecars.is_empty() {
             self.sync(k, &mut out);
         }
-        let mut logs: Vec<String> = match paths {
-            Some(paths) => paths.iter().filter_map(|path| self.log_of(path)).collect(),
-            None => {
-                let mut ids: Vec<String> = self.sessions.keys().cloned().collect();
-                ids.sort();
-                ids
-            }
+        let mut logs: Vec<String> = if let Some(paths) = paths {
+            paths.iter().filter_map(|path| self.log_of(path)).collect()
+        } else {
+            let mut ids: Vec<String> = self.sessions.keys().cloned().collect();
+            ids.sort();
+            ids
         };
         // A session started just now reads what its log holds of it.
         for o in &out {

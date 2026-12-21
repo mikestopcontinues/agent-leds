@@ -495,7 +495,7 @@ impl Grok {
             id.clone(),
             Session {
                 process: (row.pid, row.pid_start),
-                start: (row.pid_start / 1_000_000) as i64,
+                start: (row.pid_start / 1_000_000).cast_signed(),
                 dir,
                 events: Reader::default(),
                 updates: Reader::default(),
@@ -561,34 +561,31 @@ impl Grok {
         let path = dir.join(log.name());
         let start = session.start;
         let reader = session.reader(log);
-        let lines = match &mut reader.tail {
-            None => {
-                let anchors = |line: &[u8]| match log {
-                    Log::Events => {
-                        Record::starts_turn(line)
-                            || Record::read(line).is_some_and(|record| record.before(start))
-                    }
-                    Log::Updates => Update::read(line)
-                        .is_some_and(|update| update.is_prompt() || update.before(start)),
-                };
-                let (lines, tail) = match tail::tail_back(&path, &mut self.strange, anchors) {
-                    Ok(read) => read,
-                    // Not written yet.
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                    Err(error) => return Err(Unread::new(&path, error)),
-                };
-                reader.tail = Some(tail);
-                lines
-            }
-            Some(_) => {
-                let read = tail::follow(
-                    &mut reader.tail,
-                    &path,
-                    &mut reader.behind,
-                    &mut self.strange,
-                );
-                read.map_err(|error| Unread::new(&path, error))?
-            }
+        let lines = if reader.tail.is_none() {
+            let anchors = |line: &[u8]| match log {
+                Log::Events => {
+                    Record::starts_turn(line)
+                        || Record::read(line).is_some_and(|record| record.before(start))
+                }
+                Log::Updates => Update::read(line)
+                    .is_some_and(|update| update.is_prompt() || update.before(start)),
+            };
+            let (lines, tail) = match tail::tail_back(&path, &mut self.strange, anchors) {
+                Ok(read) => read,
+                // Not written yet.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(Unread::new(&path, error)),
+            };
+            reader.tail = Some(tail);
+            lines
+        } else {
+            let read = tail::follow(
+                &mut reader.tail,
+                &path,
+                &mut reader.behind,
+                &mut self.strange,
+            );
+            read.map_err(|error| Unread::new(&path, error))?
         };
         for line in lines {
             match log {
@@ -643,6 +640,10 @@ impl Grok {
             return;
         };
         self.strange.kind(&record.kind, EVENTS);
+        #[expect(
+            clippy::expect_used,
+            reason = "record is only called for tracked sessions"
+        )]
         let session = self.sessions.get_mut(id).expect("tracked");
         if record.before(session.start) {
             return;
@@ -690,6 +691,10 @@ impl Grok {
                 break;
             }
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "session stays tracked while closing open wait"
+        )]
         let session = self.sessions.get_mut(id).expect("tracked");
         session.open = None;
         session.question = false;
@@ -721,6 +726,10 @@ impl Grok {
             return;
         };
         self.strange.kind(&update.params.update.kind, UPDATES);
+        #[expect(
+            clippy::expect_used,
+            reason = "update is only called for tracked sessions"
+        )]
         let session = self.sessions.get_mut(id).expect("tracked");
         if update.before(session.start) {
             return;
@@ -735,7 +744,9 @@ impl Grok {
                     .content
                     .as_ref()
                     .and_then(|content| content.get("text"));
-                session.text = text.and_then(Value::as_str).unwrap_or_default().to_owned();
+                text.and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .clone_into(&mut session.text);
             }
             "subagent_spawned" => session.subagents.extend(change.child_session_id),
             "subagent_finished" => {
@@ -858,8 +869,11 @@ impl Source for Grok {
             // started, answered since or still waiting: the first record
             // after that leaves no request waiting says none does.
             session.approval = session.open.is_some() && !session.question && !session.plan;
-            let turn = session.turn.clone();
-            seeded.extend(session.told.seeded(started, turn, |_| Channel::File));
+            seeded.extend(
+                session
+                    .told
+                    .seeded(started, session.turn.as_ref(), |_| Channel::File),
+            );
         }
         Ok(Seed {
             observations: seeded,
@@ -875,15 +889,14 @@ impl Source for Grok {
         } else {
             Vec::new()
         };
-        let files: Vec<(String, File)> = match paths {
-            Some(paths) => paths.iter().filter_map(|path| self.file_of(path)).collect(),
-            None => {
-                let mut ids: Vec<&String> = self.sessions.keys().collect();
-                ids.sort();
-                ids.into_iter()
-                    .flat_map(|id| File::ALL.map(|file| (id.clone(), file)))
-                    .collect()
-            }
+        let files: Vec<(String, File)> = if let Some(paths) = paths {
+            paths.iter().filter_map(|path| self.file_of(path)).collect()
+        } else {
+            let mut ids: Vec<&String> = self.sessions.keys().collect();
+            ids.sort();
+            ids.into_iter()
+                .flat_map(|id| File::ALL.map(|file| (id.clone(), file)))
+                .collect()
         };
         for (id, file) in files {
             let found = match self.sessions.get(&id) {
@@ -891,7 +904,9 @@ impl Source for Grok {
                 _ => None,
             };
             if let Some(dir) = found {
-                self.sessions.get_mut(&id).expect("tracked").dir = Some(dir);
+                #[expect(clippy::expect_used, reason = "session was inserted during sync")]
+                let session = self.sessions.get_mut(&id).expect("tracked");
+                session.dir = Some(dir);
             }
             // Read again at its next change.
             let _ = self.read(&id, file, &mut out);

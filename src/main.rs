@@ -302,8 +302,10 @@ fn status_text(status: &Status) -> String {
         let session: String = item.session.chars().take(8).collect();
         let state = format!("{:?}", item.state).to_lowercase();
         let harness = format!("{:?}", item.harness).to_lowercase();
-        text += &format!(
-            "{state:<9} {:>6}  {session}  {harness:<8}  {}{weak}{read}\n",
+        use std::fmt::Write;
+        let _ = writeln!(
+            text,
+            "{state:<9} {:>6}  {session}  {harness:<8}  {}{weak}{read}",
             age(item.since),
             item.label,
         );

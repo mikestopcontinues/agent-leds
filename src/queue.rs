@@ -129,12 +129,13 @@ impl Queue {
         }
         let from = self.phase(&o.key);
         let signals = o.event.signals();
-        let overlap = fsm::overlaps(from, &signals).then(|| Problem::Overlap {
-            from,
-            winner: fsm::next(from, &signals)
-                .expect("an overlap has a winner")
-                .on,
-        });
+        let overlap = fsm::overlaps(from, &signals)
+            .then(|| fsm::next(from, &signals))
+            .flatten()
+            .map(|edge| Problem::Overlap {
+                from,
+                winner: edge.on,
+            });
         (self.apply(o, now), overlap)
     }
 
@@ -156,7 +157,7 @@ impl Queue {
                 changed = true;
             }
             if o.turn.is_some() && session.turn != o.turn {
-                session.turn = o.turn.clone();
+                session.turn.clone_from(&o.turn);
                 changed = true;
             }
             return if changed { Change::Saved } else { Change::None };
@@ -168,7 +169,7 @@ impl Queue {
                 session.seen = now;
             }
             if o.turn.is_some() {
-                session.turn = o.turn.clone();
+                session.turn.clone_from(&o.turn);
             }
         }
         let Some(rule) = fsm::next(from, &o.event.signals()) else {
@@ -230,16 +231,13 @@ impl Queue {
             (Some(index), _) => {
                 let session = &mut self.sessions[index];
                 session.held = kept;
-                match (rule.to, held) {
-                    (To::Back, Some(back)) => {
-                        session.since = back.since;
-                        session.entered = back.entered;
-                    }
-                    _ => {
-                        session.entered = now;
-                        if light || announce {
-                            session.since = now;
-                        }
+                if let (To::Back, Some(back)) = (rule.to, held) {
+                    session.since = back.since;
+                    session.entered = back.entered;
+                } else {
+                    session.entered = now;
+                    if light || announce {
+                        session.since = now;
                     }
                 }
                 session.phase = to;
@@ -371,6 +369,10 @@ impl Queue {
     /// session held; and a session whose process is gone is not in `fresh` at all. A
     /// session only its hooks told of, which no file can contradict, is kept
     /// as it was saved.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "takes ownership of saved queue alongside fresh"
+    )]
     pub fn restore(saved: Queue, fresh: Queue) -> Queue {
         let daemon: Vec<Signal> = Signal::ALL.into_iter().filter(|s| s.daemon()).collect();
         let mut sessions = fresh.sessions;

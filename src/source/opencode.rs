@@ -753,6 +753,7 @@ impl OpenCode {
         if self.sessions.is_empty() || self.open()?.is_none() {
             return Ok(());
         }
+        #[expect(clippy::expect_used, reason = "caller verified self.db is Some")]
         let db = self.db.as_mut().expect("opened");
         let version: i64 = db
             .connection
@@ -812,6 +813,7 @@ impl OpenCode {
         if self.open()?.is_none() {
             return Ok(None);
         }
+        #[expect(clippy::expect_used, reason = "caller verified self.db is Some")]
         let db = self.db.as_ref().expect("opened");
         let strange = &mut self.strange;
         let tx = db.connection.unchecked_transaction()?;
@@ -946,6 +948,10 @@ fn read_session(
         Some(row) if row.archived => return Ok(false),
         Some(_) => session.known = true,
     }
+    #[expect(
+        clippy::expect_used,
+        reason = "loop iterates over non-empty rows setting schema"
+    )]
     let schema = schema.expect("a row");
     let stamp = stamp(db, schema, id)?;
     if stamp == session.stamp {

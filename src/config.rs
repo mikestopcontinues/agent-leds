@@ -20,6 +20,11 @@ impl Color {
 
     /// The same hue with its light multiplied by `factor`.
     pub fn scaled(self, factor: f64) -> Color {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "value is rounded and clamped to 0.0..=255.0"
+        )]
         let channel = |value: u8| (f64::from(value) * factor).round().clamp(0.0, 255.0) as u8;
         Color(channel(self.0), channel(self.1), channel(self.2))
     }
@@ -33,8 +38,11 @@ impl FromStr for Color {
         if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(format!("{text:?} is not a color; use RRGGBB"));
         }
-        let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).unwrap();
-        Ok(Color(channel(0), channel(2), channel(4)))
+        let channel = |at: usize| {
+            u8::from_str_radix(&digits[at..at + 2], 16)
+                .map_err(|_| format!("{text:?} is not a color; use RRGGBB"))
+        };
+        Ok(Color(channel(0)?, channel(2)?, channel(4)?))
     }
 }
 
@@ -92,6 +100,10 @@ pub struct NamedPalette {
 }
 
 const fn palette(error: u32, question: u32, stopped: u32, working: u32) -> Palette {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "extracting individual 8-bit RGB channels from 0xRRGGBB"
+    )]
     const fn color(hex: u32) -> Color {
         Color((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
     }
@@ -264,6 +276,7 @@ impl Config {
 }
 
 pub fn home() -> PathBuf {
+    #[expect(clippy::expect_used, reason = "HOME is required on macOS")]
     PathBuf::from(std::env::var_os("HOME").expect("HOME is set"))
 }
 

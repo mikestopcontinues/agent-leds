@@ -145,17 +145,18 @@ fn answer(line: &str) -> Result<Value> {
 
 /// Reads one request from a connection, has `handle` answer it, and writes
 /// the reply back.
-pub fn serve(stream: UnixStream, handle: impl FnOnce(Request) -> Result<Value>) {
+pub fn serve(stream: &UnixStream, handle: impl FnOnce(Request) -> Result<Value>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut line = String::new();
-    if BufReader::new(&stream).read_line(&mut line).is_err() {
+    if BufReader::new(stream).read_line(&mut line).is_err() {
         return;
     }
     let reply = serde_json::from_str(&line)
         .context("bad request")
         .and_then(handle);
     // A hook does not wait for its reply, so a closed connection is normal.
-    let _ = (&stream).write_all(format!("{}\n", reply_line(reply)).as_bytes());
+    let mut writer = stream;
+    let _ = writer.write_all(format!("{}\n", reply_line(reply)).as_bytes());
 }
 
 fn reply_line(reply: Result<Value>) -> Value {
@@ -211,10 +212,15 @@ mod tests {
     fn a_connection_gets_the_answer_to_its_request() {
         let (client, server) = UnixStream::pair().unwrap();
         let daemon = thread::spawn(move || {
-            serve(server, |request| match request {
+            serve(&server, |request| match request {
                 Request::Dismiss { session } => Ok(json!(session)),
-                _ => bail!("unexpected"),
-            })
+                Request::Hook(_)
+                | Request::Status
+                | Request::Palette { .. }
+                | Request::Configure { .. }
+                | Request::Play { .. }
+                | Request::Show { .. } => bail!("unexpected"),
+            });
         });
         (&client)
             .write_all(b"{\"type\":\"dismiss\",\"session\":\"abc\"}\n")
@@ -228,7 +234,7 @@ mod tests {
     #[test]
     fn a_request_that_cannot_be_read_is_answered_with_why() {
         let (client, server) = UnixStream::pair().unwrap();
-        let daemon = thread::spawn(move || serve(server, |_| Ok(Value::Null)));
+        let daemon = thread::spawn(move || serve(&server, |_| Ok(Value::Null)));
         (&client).write_all(b"{\"type\":\"dance\"}\n").unwrap();
         let mut line = String::new();
         BufReader::new(&client).read_line(&mut line).unwrap();

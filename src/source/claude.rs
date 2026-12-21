@@ -441,6 +441,10 @@ impl Proc {
 }
 
 /// What the files have said of one session.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "session tracks independent boolean flags from separate files"
+)]
 struct Session {
     /// When the process that runs it started, as a Unix second.
     start: i64,
@@ -727,6 +731,10 @@ impl Claude {
 
     /// Applies what a line of the log says to the dialogs it holds open, and
     /// says which sessions that changes.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "dispatches an owned Said event"
+    )]
     fn said(&mut self, k: &dyn Kernel, said: Said) -> Vec<String> {
         let closed = match said {
             Said::Launched => mem::take(&mut self.dialogs),
@@ -920,12 +928,17 @@ impl Claude {
                     return Ok(());
                 }
                 let (id, start) = (known.session.clone(), known.start);
+                #[expect(
+                    clippy::expect_used,
+                    reason = "known session is present in self.sessions"
+                )]
                 let session = self.sessions.get_mut(&id).expect("tracked");
-                session.owner = path.to_owned();
+                path.clone_into(&mut session.owner);
                 session.start = start;
                 out.push(self.started(k, &id, String::new()));
             }
             let id = self.procs[path].session.clone();
+            #[expect(clippy::expect_used, reason = "proc entry points to a tracked session")]
             let session = self.sessions.get_mut(&id).expect("tracked");
             session.dialog = status.is_none();
             session.request = process.requests();
@@ -990,7 +1003,9 @@ impl Claude {
             },
         );
         if let Some(status) = status {
-            self.sessions.get_mut(&id).expect("just added").file = status;
+            #[expect(clippy::expect_used, reason = "session was inserted immediately above")]
+            let session = self.sessions.get_mut(&id).expect("just added");
+            session.file = status;
         }
         let session = &self.sessions[&id];
         if session.status() != Status::Starting {
@@ -1012,10 +1027,10 @@ impl Claude {
         out: &mut Vec<Observation>,
         edges: &mut Vec<(String, Status, Status)>,
     ) {
-        if !self
+        if self
             .sessions
             .get(id)
-            .is_some_and(|session| session.owner == path)
+            .is_none_or(|session| session.owner != path)
         {
             return;
         }
@@ -1039,6 +1054,10 @@ impl Claude {
         let status = process
             .as_ref()
             .map_or(Some(Status::Starting), |(process, _)| process.status());
+        #[expect(
+            clippy::expect_used,
+            reason = "caller verified id is owned and tracked"
+        )]
         let session = self.sessions.get_mut(id).expect("owned");
         let before = session.status();
         session.start = start;
@@ -1063,6 +1082,10 @@ impl Claude {
         running.sort_by_key(|proc| proc.pid);
         let mut all: Vec<Liveness> = running.into_iter().map(Proc::liveness).collect();
         let liveness = match all.len() {
+            #[expect(
+                clippy::expect_used,
+                reason = "all.len() == 1 guarantees pop() is Some"
+            )]
             1 => all.pop().expect("one"),
             _ => Liveness::Any(all),
         };
@@ -1116,6 +1139,10 @@ impl Claude {
     /// What one transcript record says, read against the session file as it
     /// is now. Only what the session's process wrote counts.
     fn record(&mut self, id: &str, record: &Record, out: &mut Vec<Observation>) {
+        #[expect(
+            clippy::expect_used,
+            reason = "record is only called for tracked sessions"
+        )]
         let session = self.sessions.get_mut(id).expect("tracked");
         if record.before(session.start) {
             return;
@@ -1186,7 +1213,7 @@ impl Claude {
             // A subagent's request holds the session up after its turn: how
             // the turn ended is told once the wait is over.
             Status::Waiting(_) => session.closed_waiting = Some(end),
-            _ => tell(id, session, end, out),
+            Status::Starting | Status::Idle | Status::Busy => tell(id, session, end, out),
         }
     }
 
@@ -1197,13 +1224,22 @@ impl Claude {
     /// it was before the wait, which the session file's edge tells after it,
     /// as it would have been told live.
     fn seed_transcript(&mut self, id: &str, path: &Path) -> io::Result<()> {
+        #[expect(
+            clippy::expect_used,
+            reason = "seed_transcript is called after session start"
+        )]
         let session = self.sessions.get_mut(id).expect("started");
         let status = session.file;
         if session.request {
             session.file = Status::Starting;
         }
         let seeded = self.seed_records(id, path);
-        self.sessions.get_mut(id).expect("started").file = status;
+        #[expect(
+            clippy::expect_used,
+            reason = "session stays in map throughout seed_records"
+        )]
+        let session = self.sessions.get_mut(id).expect("started");
+        session.file = status;
         seeded
     }
 
@@ -1218,6 +1254,10 @@ impl Claude {
             .iter()
             .filter_map(|line| Record::counted(line, strange))
             .collect();
+        #[expect(
+            clippy::expect_used,
+            reason = "seed_records is called after session start"
+        )]
         let session = self.sessions.get_mut(id).expect("started");
         session.transcript = Some(path.to_owned());
         session.tail = Some(tail);
@@ -1246,7 +1286,7 @@ impl Claude {
             // Answered, or denied or dismissed, when the turn's end, an
             // interrupt, follows.
             (Status::Waiting(_), _) if over && session.open => {
-                tell(id, session, [Signal::Answered], out)
+                tell(id, session, [Signal::Answered], out);
             }
             // A subagent was let go on after the turn ended: the wait is
             // over, then how the turn ended is told, with the work going on.
@@ -1296,7 +1336,7 @@ fn open(path: &Path, start: i64) -> io::Result<Tail> {
     let created = created
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    if created as i64 >= start {
+    if u64::try_from(start).is_ok_and(|start| created >= start) {
         Tail::at_start(path)
     } else {
         Tail::at_end(path)
@@ -1355,6 +1395,7 @@ impl Source for Claude {
             {
                 // The session is still followed, from what it writes next.
                 unread.push(Unread::new(&transcript, error));
+                #[expect(clippy::expect_used, reason = "session was inserted immediately above")]
                 let session = self.sessions.get_mut(&id).expect("just started");
                 session.tail = Tail::at_end(&transcript).ok();
                 session.transcript = session.tail.as_ref().map(|_| transcript);
@@ -1366,7 +1407,7 @@ impl Source for Claude {
             seeded.extend(
                 session
                     .told
-                    .seeded(started, session.turn.clone(), |_| Channel::File),
+                    .seeded(started, session.turn.as_ref(), |_| Channel::File),
             );
         }
         Ok(Seed {

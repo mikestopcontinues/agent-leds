@@ -74,7 +74,9 @@ pub fn help() -> String {
 /// Every setting of `config` with its value as it would be typed.
 pub fn settings(config: &Config) -> Vec<(String, String)> {
     let mut settings = Vec::new();
-    flatten("", &serde_json::to_value(config).unwrap(), &mut settings);
+    #[expect(clippy::expect_used, reason = "Config always serializes to JSON")]
+    let value = serde_json::to_value(config).expect("a config is JSON");
+    flatten("", &value, &mut settings);
     settings
 }
 
@@ -85,7 +87,13 @@ fn flatten(prefix: &str, value: &Value, settings: &mut Vec<(String, String)>) {
                 flatten(&format!("{prefix}{name}."), value, settings);
             }
         }
-        value => settings.push((prefix.trim_end_matches('.').to_owned(), typed(value))),
+        value @ (Value::Null
+        | Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)) => {
+            settings.push((prefix.trim_end_matches('.').to_owned(), typed(value)));
+        }
     }
 }
 
@@ -93,7 +101,9 @@ fn typed(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Array(items) => items.iter().map(typed).collect::<Vec<_>>().join(" "),
-        value => value.to_string(),
+        value @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => {
+            value.to_string()
+        }
     }
 }
 
@@ -123,7 +133,11 @@ pub fn set(config: &Config, key: &str, values: &[String]) -> Result<Config> {
     for name in key.split('.') {
         setting = match setting {
             Value::Object(fields) => fields.get_mut(name),
-            _ => None,
+            Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Array(_) => None,
         }
         .with_context(|| format!("no setting named {key:?}; see `agent-leds config -h`"))?;
     }
@@ -135,10 +149,12 @@ pub fn set(config: &Config, key: &str, values: &[String]) -> Result<Config> {
                 .map(|text| parsed(items.first(), text))
                 .collect(),
         ),
-        single => match values {
-            [text] => parsed(Some(single), text),
-            _ => bail!("{key} takes one value"),
-        },
+        single @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => {
+            match values {
+                [text] => parsed(Some(single), text),
+                _ => bail!("{key} takes one value"),
+            }
+        }
     };
     let config: Config =
         serde_json::from_value(changed).with_context(|| format!("setting {key}"))?;

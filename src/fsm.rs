@@ -11,9 +11,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::State;
 
-use Phase::*;
-use Signal::*;
-use To::*;
+use Phase::{
+    Asked, AskedRead, Background, Blocked, Failed, Gone, Idle, Stopped, StoppedRead, Unattended,
+    Working,
+};
+use Signal::{
+    Abandoned, Answered, BackgroundDone, Backgrounded, Dismissed, Ended, Interrupted, Looked,
+    PermissionAsked, Prompted, QuestionAsked, ReadExpired, Released, Retried, Started, TurnEnded,
+    TurnEndedAsking, TurnEndedQuietly, TurnFailed, Woke,
+};
+use To::{Back, Go};
 
 /// Where one session stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -623,7 +630,9 @@ pub fn held(from: Phase, held: Option<Phase>, on: Signal, to: Phase) -> Option<H
         Unattended if on == Retried => Some(held.map_or(Holds::Left(from), Holds::Kept)),
         Blocked | Unattended => Some(Holds::Left(from)),
         Failed if from == Unattended => held.map(Holds::Kept),
-        _ => None,
+        Gone | Idle | Working | Background | Asked | AskedRead | Stopped | StoppedRead | Failed => {
+            None
+        }
     }
 }
 

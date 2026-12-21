@@ -132,6 +132,10 @@ pub fn cli_session(sessions: &Path, local: &str) -> Option<String> {
 }
 
 fn ms(time: SystemTime) -> u64 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Unix epoch milliseconds fit in u64 for ~584 million years"
+    )]
     time.duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
 }
@@ -154,7 +158,12 @@ fn files(sessions: &Path) -> Vec<(SystemTime, PathBuf)> {
         .filter(|file| {
             file.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("local_") && name.ends_with(".json"))
+                .is_some_and(|name| {
+                    name.starts_with("local_")
+                        && std::path::Path::new(name)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                })
         })
         .filter_map(|file| Some((fs::metadata(&file).ok()?.modified().ok()?, file)))
         .collect();

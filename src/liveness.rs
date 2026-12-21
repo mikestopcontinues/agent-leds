@@ -73,8 +73,14 @@ impl Kernel for System {
         let file = File::open(path)?;
         // SAFETY: flock is plain data, for which all zeroes is a valid value.
         let mut lock: libc::flock = unsafe { mem::zeroed() };
-        lock.l_type = libc::F_WRLCK as libc::c_short;
-        lock.l_whence = libc::SEEK_SET as libc::c_short;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "macOS flock constants F_WRLCK/SEEK_SET fit in c_short"
+        )]
+        {
+            lock.l_type = libc::F_WRLCK as libc::c_short;
+            lock.l_whence = libc::SEEK_SET as libc::c_short;
+        }
         // SAFETY: the descriptor is open for the call, and F_GETLK writes
         // only into the flock it is given.
         if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) } == -1 {
@@ -91,7 +97,7 @@ pub fn alive(k: &dyn Kernel, liveness: &Liveness) -> bool {
     match liveness {
         Liveness::Process { pid, start } => k.started_us(*pid).is_some_and(|us| match *start {
             StartCheck::ExactUs(expected) => us == expected,
-            StartCheck::Second(second) => (us / 1_000_000) as i64 == second,
+            StartCheck::Second(second) => (us / 1_000_000).cast_signed() == second,
             StartCheck::NotAfterMs(stamp) => us / 1_000 <= stamp,
         }),
         Liveness::Lock { path } => k
@@ -123,11 +129,11 @@ pub fn local(text: &str, offset: Option<i64>) -> Option<i64> {
         // Whether daylight saving time is on, mktime works out.
         tm.tm_isdst = -1;
         // SAFETY: tm was filled by strptime; mktime reads the local zone.
-        let second = unsafe { libc::mktime(&mut tm) };
+        let second = unsafe { libc::mktime(&raw mut tm) };
         return (second != -1).then_some(second);
     };
     // SAFETY: tm was filled by strptime; timegm reads no time zone.
-    Some(unsafe { libc::timegm(&mut tm) } - offset)
+    Some(unsafe { libc::timegm(&raw mut tm) } - offset)
 }
 
 /// The Unix second `text` gives in `format`, read as UTC, with whatever
@@ -135,7 +141,7 @@ pub fn local(text: &str, offset: Option<i64>) -> Option<i64> {
 fn utc(text: &str, format: &CStr, rest: bool) -> Option<i64> {
     let mut tm = parse(text, format, rest)?;
     // SAFETY: tm was filled by strptime; timegm reads no time zone.
-    Some(unsafe { libc::timegm(&mut tm) })
+    Some(unsafe { libc::timegm(&raw mut tm) })
 }
 
 /// The fields `text` gives in `format`, with whatever follows the format
@@ -146,7 +152,7 @@ fn parse(text: &str, format: &CStr, rest: bool) -> Option<libc::tm> {
     let mut tm: libc::tm = unsafe { mem::zeroed() };
     // SAFETY: both strings are NUL-terminated and outlive the call, and
     // strptime writes only into the tm it is given.
-    let unread = unsafe { libc::strptime(text.as_ptr(), format.as_ptr(), &mut tm) };
+    let unread = unsafe { libc::strptime(text.as_ptr(), format.as_ptr(), &raw mut tm) };
     // SAFETY: a non-null result points into `text`, at what was not parsed.
     if unread.is_null() || (!rest && unsafe { *unread } != 0) {
         return None;
@@ -165,11 +171,11 @@ pub struct Proc {
 /// The calling process's ancestors, nearest first, at most `depth` of them.
 pub fn ancestry(depth: usize) -> Vec<Proc> {
     let mut ancestors = Vec::new();
-    let Some(mut info) = bsd_info(std::process::id() as i32) else {
+    let Some(mut info) = bsd_info(std::process::id().cast_signed()) else {
         return ancestors;
     };
     while ancestors.len() < depth {
-        let pid = info.pbi_ppid as i32;
+        let pid = info.pbi_ppid.cast_signed();
         if pid <= 0 {
             break;
         }
@@ -190,6 +196,11 @@ pub fn ancestry(depth: usize) -> Vec<Proc> {
 fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
     // SAFETY: proc_bsdinfo is plain data, for which all zeroes is a valid value.
     let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "size_of::<proc_bsdinfo>() is well below i32::MAX"
+    )]
     let size = mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: the buffer is a proc_bsdinfo of the size given, which is what
     // PROC_PIDTBSDINFO writes.
@@ -217,10 +228,15 @@ mod tests {
 
     #[test]
     fn our_own_process_is_alive_with_its_own_start() {
-        let me = std::process::id() as i32;
+        let me = std::process::id().cast_signed();
         let started = System.started_us(me).unwrap();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        assert!(started <= now.as_micros() as u64);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "test clock micros fit in u64"
+        )]
+        let now_us = now.as_micros() as u64;
+        assert!(started <= now_us);
         assert!(alive(&System, &process(me, StartCheck::ExactUs(started))));
         // The second `ps` prints in UTC is the one the kernel records.
         let ps = Command::new("ps")
@@ -230,17 +246,19 @@ mod tests {
             .unwrap();
         let second = lstart(&String::from_utf8(ps.stdout).unwrap()).unwrap();
         assert!(alive(&System, &process(me, StartCheck::Second(second))));
-        assert!(alive(
-            &System,
-            &process(me, StartCheck::NotAfterMs(now.as_millis() as u64))
-        ));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "test clock millis fit in u64"
+        )]
+        let now_ms = now.as_millis() as u64;
+        assert!(alive(&System, &process(me, StartCheck::NotAfterMs(now_ms))));
     }
 
     #[test]
     fn a_wrong_start_or_a_missing_pid_is_dead() {
-        let me = std::process::id() as i32;
+        let me = std::process::id().cast_signed();
         let started = System.started_us(me).unwrap();
-        let second = (started / 1_000_000) as i64;
+        let second = (started / 1_000_000).cast_signed();
         assert!(!alive(
             &System,
             &process(me, StartCheck::ExactUs(started + 1))
@@ -262,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_stamp_earlier_than_the_start_is_a_later_process() {
-        let me = std::process::id() as i32;
+        let me = std::process::id().cast_signed();
         let started_ms = System.started_us(me).unwrap() / 1_000;
         assert!(alive(
             &System,

@@ -468,7 +468,7 @@ impl Cursor {
     fn process(&self, ancestry: &[Proc]) -> Option<(i32, i64, PathBuf)> {
         let mut found = None;
         for proc in ancestry {
-            let start = (proc.started_us / 1_000_000) as i64;
+            let start = (proc.started_us / 1_000_000).cast_signed();
             match self.marker(proc.pid, start) {
                 Some(marker) => found = Some((proc.pid, start, marker)),
                 None if found.is_some() => break,
@@ -508,7 +508,7 @@ impl Cursor {
             let text = fs::read(store.join("meta.json")).ok()?;
             serde_json::from_slice::<Meta>(&text).ok()
         });
-        meta.map(|meta| meta.cwd).unwrap_or_default()
+        meta.map_or_else(String::new, |meta| meta.cwd)
     }
 
     /// Ends the chat if its process let go of the chat's store, as `/new`
@@ -525,6 +525,7 @@ impl Cursor {
         let open = self
             .store(id)
             .is_some_and(|store| store.join(WAL).is_file());
+        #[expect(clippy::expect_used, reason = "caller verified session is bound")]
         let session = self.sessions.get_mut(id).expect("bound");
         if open {
             session.held = true;
@@ -553,6 +554,7 @@ impl Cursor {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(Unread::new(&path, error)),
         };
+        #[expect(clippy::expect_used, reason = "caller verified session is bound")]
         let session = self.sessions.get_mut(id).expect("bound");
         let Some(taken) = take(&bytes, session.taken.as_ref()) else {
             return Ok(());
@@ -631,6 +633,7 @@ impl Cursor {
             None if !known => return out,
             None => {}
         }
+        #[expect(clippy::expect_used, reason = "caller verified session is bound")]
         let session = self.sessions.get_mut(&id).expect("bound");
         tell(
             &id,
@@ -656,6 +659,7 @@ impl Cursor {
             return out;
         }
         let _ = self.read(id, &mut out);
+        #[expect(clippy::expect_used, reason = "caller verified session is bound")]
         let session = self.sessions.get_mut(id).expect("bound");
         let failed = session
             .level
@@ -688,7 +692,7 @@ fn tell(
     let turn = match channel {
         // The hook comes before the turn's records, so it cannot name it.
         Channel::Hook => None,
-        _ => session.turn(),
+        Channel::File | Channel::Daemon => session.turn(),
     };
     out.push(
         session
@@ -760,7 +764,7 @@ impl Source for Cursor {
             seeded.extend(
                 session
                     .told
-                    .seeded(vec![started], session.turn(), |_| Channel::File),
+                    .seeded(vec![started], session.turn().as_ref(), |_| Channel::File),
             );
         }
         Ok(Seed {
@@ -1177,9 +1181,9 @@ mod tests {
     fn bound(replay: &Replay) -> i32 {
         let sessions = replay.queue.sessions();
         assert_eq!(sessions.len(), 1);
-        match sessions[0].liveness {
-            Liveness::Process { pid, .. } => pid,
-            ref other => panic!("{other:?}"),
+        match &sessions[0].liveness {
+            Liveness::Process { pid, .. } => *pid,
+            other @ (Liveness::Lock { .. } | Liveness::Any(_)) => panic!("{other:?}"),
         }
     }
 

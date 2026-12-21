@@ -103,6 +103,10 @@ impl Player {
         render::steady(slots, config)
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "callers return Option<String> uniformly across playback methods"
+    )]
     fn play(
         &mut self,
         steps: Vec<Step>,

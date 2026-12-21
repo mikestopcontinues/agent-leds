@@ -31,9 +31,9 @@ mod tests {
             .skip(1)
             .filter_map(|rest| rest.split_once('"').map(|(event, _)| event))
             .collect();
-        heard.sort();
+        heard.sort_unstable();
         let mut declared = HOOKS.to_vec();
-        declared.sort();
+        declared.sort_unstable();
         assert_eq!(heard, declared);
     }
 }
