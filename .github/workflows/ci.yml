@@ -25,6 +25,13 @@ jobs:
       - run: cargo test
       # The workshop's tests run the `agent-leds` they find on the PATH.
       - run: cargo build && echo "$PWD/target/debug" >> "$GITHUB_PATH"
-      - uses: oven-sh/setup-bun@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: prototype/pnpm-lock.yaml
       - working-directory: prototype
-        run: bun install --frozen-lockfile && bun run check && bun test
+        run: pnpm install --frozen-lockfile && pnpm run check && pnpm run test && pnpm run build

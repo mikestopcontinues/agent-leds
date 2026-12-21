@@ -31,6 +31,17 @@ type Exports = {
   sdled_step(leds: number, nowMs: number): void;
 };
 
+function isExports(exports: WebAssembly.Exports): exports is Exports {
+  return (
+    exports.memory instanceof WebAssembly.Memory &&
+    typeof exports.sdled_input_ptr === "function" &&
+    typeof exports.sdled_output_ptr === "function" &&
+    typeof exports.sdled_reset === "function" &&
+    typeof exports.sdled_parse === "function" &&
+    typeof exports.sdled_step === "function"
+  );
+}
+
 export type ParseResult = { ok: true } | { ok: false; error: string; line: number; column: number };
 
 export class Engine {
@@ -38,7 +49,10 @@ export class Engine {
 
   static async load(bytes: BufferSource): Promise<Engine> {
     const instance = await WebAssembly.instantiate(await WebAssembly.compile(bytes), {});
-    const engine = new Engine(instance.exports as unknown as Exports);
+    if (!isExports(instance.exports)) {
+      throw new Error("sdled.wasm is missing expected exports");
+    }
+    const engine = new Engine(instance.exports);
     engine.wasm.sdled_reset(LED_COUNT, 0);
     return engine;
   }
@@ -49,16 +63,32 @@ export class Engine {
     const input = new Uint8Array(this.wasm.memory.buffer, this.wasm.sdled_input_ptr(), INPUT_BYTES);
     input.fill(0);
     input.set(bytes.subarray(0, INPUT_BYTES));
-    const packed = this.wasm.sdled_parse(LED_COUNT, Math.min(bytes.length, INPUT_BYTES + 1), Math.floor(nowMs));
+    const packed = this.wasm.sdled_parse(
+      LED_COUNT,
+      Math.min(bytes.length, INPUT_BYTES + 1),
+      Math.floor(nowMs),
+    );
     if (packed & 1) return { ok: true };
     const code = (packed >>> 8) & 255;
-    return { ok: false, error: ERRORS[code] ?? `error-${code}`, line: (packed >>> 16) & 255, column: packed >>> 24 };
+    return {
+      ok: false,
+      error: ERRORS[code] ?? `error-${code}`,
+      line: (packed >>> 16) & 255,
+      column: packed >>> 24,
+    };
   }
 
   /** The value of each light at a moment in time. */
   step(nowMs: number): RGB[] {
     this.wasm.sdled_step(LED_COUNT, Math.floor(nowMs));
-    const output = new Uint8Array(this.wasm.memory.buffer, this.wasm.sdled_output_ptr(), LED_COUNT * 3);
-    return Array.from({ length: LED_COUNT }, (_, led) => [...output.subarray(led * 3, led * 3 + 3)] as RGB);
+    const output = new Uint8Array(
+      this.wasm.memory.buffer,
+      this.wasm.sdled_output_ptr(),
+      LED_COUNT * 3,
+    );
+    return Array.from({ length: LED_COUNT }, (_, led): RGB => {
+      const offset = led * 3;
+      return [output[offset] ?? 0, output[offset + 1] ?? 0, output[offset + 2] ?? 0];
+    });
   }
 }

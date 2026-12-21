@@ -51,8 +51,12 @@ const P3_PRIMARIES: [XY, XY, XY] = [
   [0.15, 0.06],
 ];
 
+function dot(row: Vec, v: Vec): number {
+  return row[0] * v[0] + row[1] * v[1] + row[2] * v[2];
+}
+
 function mul(m: Mat, v: Vec): Vec {
-  return m.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]) as Vec;
+  return [dot(m[0], v), dot(m[1], v), dot(m[2], v)];
 }
 
 function invert(m: Mat): Mat {
@@ -69,16 +73,22 @@ function xyToXyz([x, y]: XY): Vec {
   return [x / y, 1, (1 - x - y) / y];
 }
 
+function scaleRow(row: Vec, scale: Vec): Vec {
+  return [row[0] * scale[0], row[1] * scale[1], row[2] * scale[2]];
+}
+
 /** The matrix taking linear RGB in a space with these primaries to XYZ, with white at Y = 1. */
 function rgbToXyz(primaries: [XY, XY, XY], white: XY): Mat {
-  const [r, g, b] = primaries.map(xyToXyz) as [Vec, Vec, Vec];
+  const r = xyToXyz(primaries[0]);
+  const g = xyToXyz(primaries[1]);
+  const b = xyToXyz(primaries[2]);
   const unscaled: Mat = [
     [r[0], g[0], b[0]],
     [r[1], g[1], b[1]],
     [r[2], g[2], b[2]],
   ];
   const scale = mul(invert(unscaled), xyToXyz(white));
-  return unscaled.map((row) => row.map((value, column) => value * scale[column]!)) as Mat;
+  return [scaleRow(unscaled[0], scale), scaleRow(unscaled[1], scale), scaleRow(unscaled[2], scale)];
 }
 
 const LED_TO_XYZ = rgbToXyz(LED_PRIMARIES, D65);
@@ -99,8 +109,8 @@ function decode(encoded: number): number {
 
 /** The light the device emits for a value, as CIE XYZ with full white at Y = 1. */
 function emitted(rgb: RGB, model: Model): Vec {
-  const light = rgb.map((value) => (value / 255) ** model.response * model.exposure) as Vec;
-  return mul(LED_TO_XYZ, light);
+  const emit = (value: number) => (value / 255) ** model.response * model.exposure;
+  return mul(LED_TO_XYZ, [emit(rgb[0]), emit(rgb[1]), emit(rgb[2])]);
 }
 
 /**
@@ -113,9 +123,13 @@ function emitted(rgb: RGB, model: Model): Vec {
  */
 export function appearance(rgb: RGB, model: Model, gamut: Gamut): Vec {
   const linear = mul(XYZ_TO_DISPLAY[gamut], emitted(rgb, model));
-  const white = -Math.min(0, ...linear);
-  const peak = Math.max(1, ...linear.map((value) => value + white));
-  return linear.map((value) => encode((value + white) / peak)) as Vec;
+  const white = -Math.min(0, linear[0], linear[1], linear[2]);
+  const peak = Math.max(1, linear[0] + white, linear[1] + white, linear[2] + white);
+  return [
+    encode((linear[0] + white) / peak),
+    encode((linear[1] + white) / peak),
+    encode((linear[2] + white) / peak),
+  ];
 }
 
 function byte(component: number): number {
@@ -123,32 +137,53 @@ function byte(component: number): number {
 }
 
 export function toHex(rgb: RGB): string {
-  return "#" + rgb.map((value) => value.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return (
+    "#" +
+    rgb
+      .map((value) => value.toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase()
+  );
 }
 
 export function fromHex(hex: string): RGB | null {
   const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!match) return null;
-  const digits = match[1]!;
-  return [0, 2, 4].map((at) => parseInt(digits.slice(at, at + 2), 16)) as RGB;
+  const digits = match?.[1];
+  if (!digits) return null;
+  return [
+    parseInt(digits.slice(0, 2), 16),
+    parseInt(digits.slice(2, 4), 16),
+    parseInt(digits.slice(4, 6), 16),
+  ];
 }
 
 /** How a device value looks, as the nearest sRGB hex. */
 export function appearanceHex(rgb: RGB, model: Model): string {
-  return toHex(appearance(rgb, model, "srgb").map(byte) as RGB);
+  const shown = appearance(rgb, model, "srgb");
+  return toHex([byte(shown[0]), byte(shown[1]), byte(shown[2])]);
 }
 
 /** A CSS color for how a device value looks, or for the raw hex when `trueColor` is off. */
 export function css(rgb: RGB, trueColor: boolean, model: Model, gamut: Gamut): string {
   if (!trueColor) return toHex(rgb);
-  const [r, g, b] = appearance(rgb, model, gamut).map((value) => value.toFixed(4));
-  return gamut === "p3" ? `color(display-p3 ${r} ${g} ${b})` : `rgb(${byte(+r!)} ${byte(+g!)} ${byte(+b!)})`;
+  const shown = appearance(rgb, model, gamut);
+  const r = shown[0].toFixed(4);
+  const g = shown[1].toFixed(4);
+  const b = shown[2].toFixed(4);
+  return gamut === "p3"
+    ? `color(display-p3 ${r} ${g} ${b})`
+    : `rgb(${byte(Number(r))} ${byte(Number(g))} ${byte(Number(b))})`;
 }
 
 /** The device value whose light is closest to a color as it looks on an sRGB screen. */
 export function deviceColorFor(srgbHex: string, model: Model): RGB | null {
   const target = fromHex(srgbHex);
   if (!target) return null;
-  const light = mul(XYZ_TO_LED, mul(SRGB_TO_XYZ, target.map((value) => decode(value / 255)) as Vec));
-  return light.map((value) => byte(Math.min(1, Math.max(0, value / model.exposure)) ** (1 / model.response))) as RGB;
+  const light = mul(
+    XYZ_TO_LED,
+    mul(SRGB_TO_XYZ, [decode(target[0] / 255), decode(target[1] / 255), decode(target[2] / 255)]),
+  );
+  const channel = (value: number) =>
+    byte(Math.min(1, Math.max(0, value / model.exposure)) ** (1 / model.response));
+  return [channel(light[0]), channel(light[1]), channel(light[2])];
 }

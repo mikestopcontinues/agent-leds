@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "workshop",
-      "runtimeExecutable": "bun",
-      "runtimeArgs": ["--hot", "prototype/server.ts"],
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "prototype", "run", "dev"],
       "port": 4477
     }
   ]

@@ -3,6 +3,7 @@
 export const STATES = ["error", "question", "stopped", "working"] as const;
 export type State = (typeof STATES)[number];
 export type Palette = Record<State, string>;
+export type NamedPalette = { name: string; colors: Palette };
 
 /** How a change is announced; see `Snake` in the service's config. Levels are 0 to 1, timings milliseconds. */
 export type Snake = {
@@ -51,9 +52,104 @@ export type Rendering = {
   config: Config;
 };
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isState(value: unknown): value is State {
+  return STATES.some((state) => state === value);
+}
+
+function isTriple(value: unknown): value is [number, number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    typeof value[0] === "number" &&
+    typeof value[1] === "number" &&
+    typeof value[2] === "number"
+  );
+}
+
+function isPalette(value: unknown): value is Palette {
+  return (
+    isRecord(value) &&
+    typeof value.error === "string" &&
+    typeof value.question === "string" &&
+    typeof value.stopped === "string" &&
+    typeof value.working === "string"
+  );
+}
+
+function isSnake(value: unknown): value is Snake {
+  return (
+    isRecord(value) &&
+    isTriple(value.head) &&
+    typeof value.gap === "boolean" &&
+    typeof value.tail === "number" &&
+    typeof value.fade_out_ms === "number" &&
+    typeof value.step_ms === "number"
+  );
+}
+
+export function isConfig(value: unknown): value is Config {
+  return (
+    isRecord(value) &&
+    typeof value.brightness === "number" &&
+    typeof value.front_led === "number" &&
+    isTriple(value.balance) &&
+    typeof value.keep_read_minutes === "number" &&
+    typeof value.abandon_days === "number" &&
+    isPalette(value.colors) &&
+    isSnake(value.snake)
+  );
+}
+
+function isStep(value: unknown): value is Step {
+  return isRecord(value) && typeof value.program === "string" && typeof value.ms === "number";
+}
+
+export function parseConfig(value: unknown): Config {
+  if (!isConfig(value)) throw new Error("Invalid config response from agent-leds");
+  return value;
+}
+
+export function parseRendering(value: unknown): Rendering {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.slots) ||
+    !value.slots.every(isState) ||
+    !isPalette(value.lit) ||
+    !Array.isArray(value.steps) ||
+    !value.steps.every(isStep) ||
+    typeof value.steady !== "string" ||
+    !isConfig(value.config)
+  ) {
+    throw new Error("Invalid render response from agent-leds");
+  }
+  return {
+    slots: value.slots,
+    lit: value.lit,
+    steps: value.steps,
+    steady: value.steady,
+    config: value.config,
+  };
+}
+
+export function parseNamedPalettes(value: unknown): NamedPalette[] {
+  if (!Array.isArray(value)) throw new Error("Invalid palettes response from agent-leds");
+  return value.map((entry) => {
+    if (!isRecord(entry) || typeof entry.name !== "string" || !isPalette(entry.colors)) {
+      throw new Error("Invalid palette entry from agent-leds");
+    }
+    return { name: entry.name, colors: entry.colors };
+  });
+}
+
 /** The same hue with its light multiplied by `factor`. */
 export function scaled(hex: string, factor: number): string {
   const channel = (at: number) =>
-    Math.min(255, Math.round(parseInt(hex.slice(at, at + 2), 16) * factor)).toString(16).padStart(2, "0");
+    Math.min(255, Math.round(parseInt(hex.slice(at, at + 2), 16) * factor))
+      .toString(16)
+      .padStart(2, "0");
   return `#${channel(1)}${channel(3)}${channel(5)}`.toUpperCase();
 }

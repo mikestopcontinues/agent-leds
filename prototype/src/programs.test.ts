@@ -1,12 +1,26 @@
 // Runs what the installed service renders through the firmware's interpreter,
 // so a program the device would reject, or that shows the wrong lights, fails here.
 
-import { expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
 import { fromHex, type RGB } from "./color";
 import { Engine } from "./engine";
-import { STATES, scaled, type Config, type Rendering, type Scene, type Snake, type State } from "./service";
+import {
+  STATES,
+  parseRendering,
+  scaled,
+  type Config,
+  type Rendering,
+  type Scene,
+  type Snake,
+  type State,
+} from "./service";
 
-const engine = await Engine.load(await Bun.file(`${import.meta.dir}/../vendor/sdled.wasm`).arrayBuffer());
+const engine = await Engine.load(
+  await readFile(join(import.meta.dirname, "..", "vendor", "sdled.wasm")),
+);
 let clock = 0;
 
 const SNAKE: Snake = {
@@ -28,13 +42,40 @@ const CONFIG: Config = {
 const BLACK: RGB = [0, 0, 0];
 const rgb = (hex: string) => fromHex(hex)!;
 
-function scene(states: State[], announce: State | null = null, config: Partial<Config> = {}, from: State[] = []): Scene {
+function scene(
+  states: State[],
+  announce: State | null = null,
+  config: Partial<Config> = {},
+  from: State[] = [],
+): Scene {
   return { states, announce, from, config: { ...CONFIG, ...config } };
 }
 
+function runLeds(
+  args: string[],
+  stdin: string,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn("agent-leds", args, { stdio: ["pipe", "pipe", "pipe"] });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      resolvePromise({
+        code: code ?? -1,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+      });
+    });
+    child.stdin.end(stdin);
+  });
+}
+
 async function render(input: Scene): Promise<Rendering> {
-  const child = Bun.spawn(["agent-leds", "render"], { stdin: new Blob([JSON.stringify(input)]), stdout: "pipe" });
-  return JSON.parse(await new Response(child.stdout).text());
+  const result = await runLeds(["render"], JSON.stringify(input));
+  return parseRendering(JSON.parse(result.stdout));
 }
 
 /** Starts a program and returns the lights at each requested time after it. */
@@ -68,20 +109,39 @@ function settled(rendering: Rendering): RGB[] {
 const riseMs = (lights: number, snake: Snake = SNAKE) => snake.step_ms * (lights + 7);
 
 const many = (count: number, state: State) => Array<State>(count).fill(state);
-const OVERFLOW = [...many(9, "error"), ...many(9, "question"), ...many(9, "stopped"), ...many(9, "working")];
+const OVERFLOW = [
+  ...many(9, "error"),
+  ...many(9, "question"),
+  ...many(9, "stopped"),
+  ...many(9, "working"),
+];
 
 test("the service holds the queue with its front on the front light", async () => {
   const { steady, lit } = await render(scene(["working", "stopped", "error", "question"]));
   const [far] = play(steady, 1000);
-  expect(far).toEqual([BLACK, BLACK, BLACK, BLACK, rgb(lit.working), rgb(lit.stopped), rgb(lit.question), rgb(lit.error)]);
+  expect(far).toEqual([
+    BLACK,
+    BLACK,
+    BLACK,
+    BLACK,
+    rgb(lit.working),
+    rgb(lit.stopped),
+    rgb(lit.question),
+    rgb(lit.error),
+  ]);
 
   const near = await render(scene(["working", "error"], null, { front_led: 0 }));
-  expect(play(near.steady, 1000)[0]!.slice(0, 3)).toEqual([rgb(near.lit.error), rgb(near.lit.working), BLACK]);
+  expect(play(near.steady, 1000)[0]!.slice(0, 3)).toEqual([
+    rgb(near.lit.error),
+    rgb(near.lit.working),
+    BLACK,
+  ]);
 });
 
 test("the states are sent equally bright, limited by the dimmest hue", async () => {
   const { lit } = await render(scene([]));
-  const brightness = (hex: string) => rgb(hex).reduce((sum, value, die) => sum + (value / 255) * CONFIG.balance[die]!, 0);
+  const brightness = (hex: string) =>
+    rgb(hex).reduce((sum, value, die) => sum + (value / 255) * CONFIG.balance[die]!, 0);
   const levels = STATES.map((state) => brightness(lit[state]));
   for (const level of levels) expect(level).toBeCloseTo(levels[0]!, 2);
   // Violet is the dimmest hue in this palette, so it is the one left at full strength.
@@ -90,7 +150,16 @@ test("the states are sent equally bright, limited by the dimmest hue", async () 
 
 test("a full strip holds still: nothing marks hidden items", async () => {
   const { slots, steady } = await render(scene(OVERFLOW, null, { front_led: 0 }));
-  expect(slots).toEqual(["error", "error", "error", "error", "error", "question", "stopped", "working"]);
+  expect(slots).toEqual([
+    "error",
+    "error",
+    "error",
+    "error",
+    "error",
+    "question",
+    "stopped",
+    "working",
+  ]);
   const frames = play(steady, ...Array.from({ length: 30 }, (_, step) => 500 + step * 100));
   expect(new Set(frames.map((frame) => frame.join())).size).toBe(1);
 });
@@ -109,16 +178,43 @@ test("a change: a dim nose, a bright light and a dark one lead the dimmed queue 
   };
 
   // The old queue fades out first.
-  expect(at(SNAKE.fade_out_ms)).toEqual(Array(8).fill(BLACK));
+  expect(at(SNAKE.fade_out_ms)).toEqual(Array.from({ length: 8 }, () => BLACK));
   // The nose reaches light n at the end of step n.
   const step = (n: number) => at(SNAKE.fade_out_ms + (n + 1) * stepMs);
   expect(step(1)).toEqual([bright, nose, BLACK, BLACK, BLACK, BLACK, BLACK, BLACK]);
-  expect(step(5)).toEqual([dim("working"), dim("stopped"), dim("question"), BLACK, bright, nose, BLACK, BLACK]);
+  expect(step(5)).toEqual([
+    dim("working"),
+    dim("stopped"),
+    dim("question"),
+    BLACK,
+    bright,
+    nose,
+    BLACK,
+    BLACK,
+  ]);
   // Each step holds for half its time before the snake moves on, so each light is seen at its level.
   expect(at(SNAKE.fade_out_ms + 6 * stepMs + stepMs / 2 - 10)).toEqual(step(5));
   // The head has left the far end and the dimmed queue is in place, then it rises to full.
-  expect(step(10)).toEqual([BLACK, BLACK, BLACK, BLACK, BLACK, dim("working"), dim("stopped"), dim("question")]);
-  const full = [BLACK, BLACK, BLACK, BLACK, BLACK, rgb(lit.working), rgb(lit.stopped), rgb(lit.question)];
+  expect(step(10)).toEqual([
+    BLACK,
+    BLACK,
+    BLACK,
+    BLACK,
+    BLACK,
+    dim("working"),
+    dim("stopped"),
+    dim("question"),
+  ]);
+  const full = [
+    BLACK,
+    BLACK,
+    BLACK,
+    BLACK,
+    BLACK,
+    rgb(lit.working),
+    rgb(lit.stopped),
+    rgb(lit.question),
+  ];
   expect(at(SNAKE.fade_out_ms + 11 * stepMs + riseMs(3))).toEqual(full);
   // Writing the steady program afterwards changes nothing.
   expect(play(rendering.steady, 1000)[0]).toEqual(full);
@@ -126,7 +222,9 @@ test("a change: a dim nose, a bright light and a dark one lead the dimmed queue 
 
 test("the queue rises in a wave from its front, each light dark just before the wave reaches it", async () => {
   const snake: Snake = { ...SNAKE, tail: 0.5, step_ms: 40 };
-  const rendering = await render(scene(["error", "question", "stopped", "working"], "stopped", { snake }));
+  const rendering = await render(
+    scene(["error", "question", "stopped", "working"], "stopped", { snake }),
+  );
   const arrived = snake.fade_out_ms + 11 * snake.step_ms;
   const full = play(rendering.steady, 1000)[0]!;
   /** How bright each of the four lights is, as a share of full, front of the queue first. */
@@ -160,9 +258,20 @@ test("the queue rises in a wave from its front, each light dark just before the 
 test("a quiet change is the wave alone, from the old queue to the new", async () => {
   // The stopped session at the front leaves; the question and the working session move up.
   const old = await render(scene(["question", "stopped", "working"]));
-  const rendering = await render(scene(["question", "working"], null, {}, ["question", "stopped", "working"]));
+  const rendering = await render(
+    scene(["question", "working"], null, {}, ["question", "stopped", "working"]),
+  );
   const { lit } = rendering;
-  const before = [BLACK, BLACK, BLACK, BLACK, BLACK, rgb(lit.working), rgb(lit.stopped), rgb(lit.question)];
+  const before = [
+    BLACK,
+    BLACK,
+    BLACK,
+    BLACK,
+    BLACK,
+    rgb(lit.working),
+    rgb(lit.stopped),
+    rgb(lit.question),
+  ];
   const after = [BLACK, BLACK, BLACK, BLACK, BLACK, BLACK, rgb(lit.working), rgb(lit.question)];
   const at = (steps: number) => {
     expect(play(old.steady, 1000)[0]).toEqual(before);
@@ -197,7 +306,9 @@ test("every change is accepted by the firmware and ends on the queue, in the har
       for (const front_led of [0, 7]) {
         for (const brightness of [255, 128]) {
           for (const snake of snakes) {
-            const rendering = await render(scene(states, announce, { front_led, brightness, snake }));
+            const rendering = await render(
+              scene(states, announce, { front_led, brightness, snake }),
+            );
             const expected = play(rendering.steady, 1000)[0]!;
             play("#FFFFFF", 100);
             expect(settled(rendering)).toEqual(expected);
@@ -209,11 +320,10 @@ test("every change is accepted by the firmware and ends on the queue, in the har
 });
 
 test("the service refuses settings it cannot render", async () => {
-  const child = Bun.spawn(["agent-leds", "render"], {
-    stdin: new Blob([JSON.stringify(scene(["error"], "error", { snake: { ...SNAKE, step_ms: 0 } }))]),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expect(await child.exited).not.toBe(0);
-  expect(await new Response(child.stderr).text()).toContain("timings");
+  const result = await runLeds(
+    ["render"],
+    JSON.stringify(scene(["error"], "error", { snake: { ...SNAKE, step_ms: 0 } })),
+  );
+  expect(result.code).not.toBe(0);
+  expect(result.stderr).toContain("timings");
 });

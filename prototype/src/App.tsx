@@ -1,10 +1,35 @@
-import { useEffect, useRef, useState } from "react";
-import { DEFAULT_MODEL, appearanceHex, css, deviceColorFor, fromHex, toHex, type Gamut, type Model, type RGB } from "./color";
+import type { JSX } from "@solidjs/web";
+import { For, Show, createEffect, createSignal } from "solid-js";
+import styles from "./App.module.css";
+import {
+  DEFAULT_MODEL,
+  appearanceHex,
+  css,
+  deviceColorFor,
+  fromHex,
+  toHex,
+  type Gamut,
+  type Model,
+  type RGB,
+} from "./color";
 import { Engine, LED_COUNT } from "./engine";
-import { STATES, scaled, type Config, type Palette, type Rendering, type Scene, type Snake, type State } from "./service";
+import {
+  STATES,
+  isRecord,
+  isState,
+  parseConfig,
+  parseNamedPalettes,
+  parseRendering,
+  scaled,
+  type Config,
+  type NamedPalette,
+  type Rendering,
+  type Scene,
+  type Snake,
+  type State,
+} from "./service";
 
 type Item = { id: number; state: State };
-type NamedPalette = { name: string; colors: Palette };
 
 const MAX_BYTES = 512;
 const DEVICE_HOLD_SECONDS = 10;
@@ -12,22 +37,57 @@ const DEVICE_HOLD_SECONDS = 10;
 const DEFAULT_DIFFUSION = 0.2;
 
 const GAMUT: Gamut =
-  window.matchMedia("(color-gamut: p3)").matches && CSS.supports("color", "color(display-p3 1 0 0)") ? "p3" : "srgb";
+  window.matchMedia("(color-gamut: p3)").matches && CSS.supports("color", "color(display-p3 1 0 0)")
+    ? "p3"
+    : "srgb";
 
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
-  return data as T;
+async function api<T>(path: string, parse: (value: unknown) => T, body?: unknown): Promise<T> {
+  const response = await fetch(
+    path,
+    body === undefined
+      ? undefined
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  const data: unknown = await response.json();
+  if (!response.ok) {
+    const error = isRecord(data) && typeof data.error === "string" ? data.error : undefined;
+    throw new Error(error ?? `Request failed (${String(response.status)})`);
+  }
+  return parse(data);
 }
+
+const ignoreResponse = (): null => null;
+const withTripleAt = (
+  tuple: [number, number, number],
+  index: number,
+  value: number,
+): [number, number, number] => [
+  index === 0 ? value : tuple[0],
+  index === 1 ? value : tuple[1],
+  index === 2 ? value : tuple[2],
+];
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const PRESETS: Record<string, State[]> = {
   Empty: [],
   "One of each": ["error", "question", "stopped", "working"],
-  "Busy day": ["error", "question", "question", "stopped", "stopped", "working", "working", "working"],
+  "Busy day": [
+    "error",
+    "question",
+    "question",
+    "stopped",
+    "stopped",
+    "working",
+    "working",
+    "working",
+  ],
   "Overflow (14)": [
     "error",
     "error",
@@ -45,118 +105,189 @@ const PRESETS: Record<string, State[]> = {
 let nextId = 1;
 const item = (state: State): Item => ({ id: nextId++, state });
 const inQueueOrder = (items: Item[]) =>
-  [...items].sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || a.id - b.id);
+  items.toSorted((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || a.id - b.id);
 
-export function App() {
-  const [engine, setEngine] = useState<Engine | null>(null);
+export function App(): JSX.Element {
+  const [engine, setEngine] = createSignal<Engine | null>(null);
+  const [initialConfig, setInitialConfig] = createSignal<Config | null>(null);
+  const [palettes, setPalettes] = createSignal<NamedPalette[]>([]);
+  const [loadError, setLoadError] = createSignal<string | null>(null);
+
+  const loadEngine = async () => {
+    try {
+      const response = await fetch("/sdled.wasm");
+      const loaded = await Engine.load(await response.arrayBuffer());
+      setEngine(loaded);
+    } catch (error) {
+      setLoadError(errorText(error));
+    }
+  };
+  const loadInitial = async () => {
+    try {
+      const service = await api("/api/render", parseRendering, {
+        states: [],
+        announce: null,
+        from: [],
+      });
+      setInitialConfig(service.config);
+    } catch (error) {
+      setLoadError(errorText(error));
+    }
+  };
+  const loadPalettes = async () => {
+    try {
+      setPalettes(await api("/api/palettes", parseNamedPalettes));
+    } catch (error) {
+      setLoadError(errorText(error));
+    }
+  };
+
+  createEffect(
+    () => true,
+    () => {
+      void loadEngine();
+      void loadInitial();
+      void loadPalettes();
+    },
+  );
+
+  const ready = () => {
+    const loadedEngine = engine();
+    const loadedConfig = initialConfig();
+    if (!loadedEngine || !loadedConfig) return null;
+    return { engine: loadedEngine, config: loadedConfig };
+  };
+
+  return (
+    <Show when={ready()} keyed fallback={<p class={styles.loading}>{loadError() ?? "Loading…"}</p>}>
+      {(loaded) => (
+        <Workshop engine={loaded.engine} initialConfig={loaded.config} palettes={palettes()} />
+      )}
+    </Show>
+  );
+}
+
+function Workshop(props: {
+  engine: Engine;
+  initialConfig: Config;
+  palettes: NamedPalette[];
+}): JSX.Element {
   // The settings the service has, and the ones being tried here.
-  const [saved, setSaved] = useState<Config | null>(null);
-  const [config, setConfig] = useState<Config | null>(null);
-  const [palettes, setPalettes] = useState<NamedPalette[]>([]);
-  const [items, setItems] = useState<Item[]>(() => PRESETS["One of each"]!.map(item));
-  const [rendering, setRendering] = useState<Rendering | null>(null);
-  const [replays, setReplays] = useState(0);
-  const [trueColor, setTrueColor] = useState(true);
-  const [model, setModel] = useState<Model>(DEFAULT_MODEL);
-  const [diffusion, setDiffusion] = useState(DEFAULT_DIFFUSION);
-  const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
+  const [saved, setSaved] = createSignal<Config>(props.initialConfig);
+  const [config, setConfig] = createSignal<Config>(props.initialConfig);
+  const [items, setItems] = createSignal<Item[]>(() => (PRESETS["One of each"] ?? []).map(item));
+  const [rendering, setRendering] = createSignal<Rendering | null>(null);
+  const [replays, setReplays] = createSignal(0);
+  const [trueColor, setTrueColor] = createSignal(true);
+  const [model, setModel] = createSignal<Model>(DEFAULT_MODEL);
+  const [diffusion, setDiffusion] = createSignal(DEFAULT_DIFFUSION);
+  const [message, setMessage] = createSignal<{ text: string; bad: boolean } | null>(null);
   // Whether the next render plays the change; set by whatever should show it, consumed once.
-  const playChange = useRef(false);
-  const lastEntered = useRef<State | null>(null);
+  let playChange = false;
+  let lastEntered: State | null = null;
   // The queue before the last change made on this page.
-  const before = useRef<State[] | null>(null);
-
-  useEffect(() => {
-    fetch("/sdled.wasm")
-      .then((response) => response.arrayBuffer())
-      .then(Engine.load)
-      .then(setEngine);
-    api<Rendering>("/api/render", { states: [], announce: null, from: [] })
-      .then((service) => {
-        setSaved(service.config);
-        setConfig(service.config);
-      })
-      .catch(fail);
-    api<NamedPalette[]>("/api/palettes").then(setPalettes).catch(fail);
-  }, []);
+  let before: State[] | null = null;
 
   function fail(error: unknown) {
-    setMessage({ text: error instanceof Error ? error.message : String(error), bad: true });
+    setMessage({ text: errorText(error), bad: true });
   }
 
   function run(program: string) {
-    const parsed = engine!.parse(program, performance.now());
-    if (!parsed.ok) setMessage({ text: `The firmware rejects this: ${parsed.error} at line ${parsed.line}`, bad: true });
+    const parsed = props.engine.parse(program, performance.now());
+    if (!parsed.ok) {
+      setMessage({
+        text: `The firmware rejects this: ${parsed.error} at line ${String(parsed.line)}`,
+        bad: true,
+      });
+    }
     return parsed.ok;
   }
 
-  // Render through the service and play the result whenever the queue or a setting changes.
-  useEffect(() => {
-    if (!engine || !config) return;
-    let stale = false;
-    const timers: number[] = [];
-    const states = items.map((entry) => entry.state);
-    // Always render the change, so its programs and timing are on hand; play it only when asked.
-    const scene: Scene = { ...changeTo(states), config };
-    const play = playChange.current;
-    playChange.current = false;
-    api<Rendering>("/api/render", scene)
-      .then((result) => {
-        if (stale) return;
-        setRendering(result);
-        setMessage(null);
-        // Write each program when the one before it ends, as the service does.
-        let at = 0;
-        for (const step of play ? result.steps : []) {
-          timers.push(window.setTimeout(() => run(step.program), at));
-          at += step.ms;
-        }
-        timers.push(window.setTimeout(() => run(result.steady), at));
-      })
-      .catch((error) => stale || fail(error));
-    return () => {
-      stale = true;
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
-  }, [engine, config, items, replays]);
-
   /** The change to show for a queue: the last one made on this page, or until then the newest item arriving from dark. */
   function changeTo(states: State[]): Omit<Scene, "config"> {
-    return before.current
-      ? { states, announce: lastEntered.current, from: before.current }
+    return before
+      ? { states, announce: lastEntered, from: before }
       : { states, announce: states.at(-1) ?? null, from: [] };
   }
 
-  if (!engine || !config || !saved) return <p className="loading">{message?.text ?? "Loading…"}</p>;
+  // Render through the service and play the result whenever the queue or a setting changes.
+  createEffect(
+    () => ({
+      config: config(),
+      items: items(),
+      replays: replays(),
+    }),
+    ({ config: currentConfig, items: currentItems }) => {
+      let stale = false;
+      const timers: number[] = [];
+      const states = currentItems.map((entry) => entry.state);
+      // Always render the change, so its programs and timing are on hand; play it only when asked.
+      const scene: Scene = { ...changeTo(states), config: currentConfig };
+      const play = playChange;
+      playChange = false;
 
-  const queued = items.map((entry) => entry.state);
-  const change = changeTo(queued);
-  const unsaved = !same(config, saved);
+      const renderScene = async () => {
+        try {
+          const result = await api("/api/render", parseRendering, scene);
+          if (stale) return;
+          setRendering(result);
+          setMessage(null);
+          // Write each program when the one before it ends, as the service does.
+          let at = 0;
+          for (const step of play ? result.steps : []) {
+            timers.push(window.setTimeout(() => run(step.program), at));
+            at += step.ms;
+          }
+          timers.push(window.setTimeout(() => run(result.steady), at));
+        } catch (error) {
+          if (!stale) fail(error);
+        }
+      };
+      void renderScene();
+
+      return () => {
+        stale = true;
+        for (const timer of timers) window.clearTimeout(timer);
+      };
+    },
+  );
+
+  const queued = () => items().map((entry) => entry.state);
+  const change = () => changeTo(queued());
+  const unsaved = () => !same(config(), saved());
 
   function changeQueue(next: Item[], entered: State | null) {
-    before.current = queued;
-    lastEntered.current = entered;
-    playChange.current = true;
+    before = queued();
+    lastEntered = entered;
+    playChange = true;
     setItems(next);
   }
 
   function replay() {
-    playChange.current = true;
-    setReplays(replays + 1);
+    playChange = true;
+    setReplays((value) => value + 1);
   }
 
-  const set = (change: Partial<Config>) => setConfig({ ...config, ...change });
-  const setColor = (state: State, color: string) => set({ colors: { ...config.colors, [state]: color } });
+  const updateConfig = (patch: Partial<Config>) =>
+    setConfig((current) => ({ ...current, ...patch }));
+  const setColor = (state: State, color: string) =>
+    setConfig((current) => ({ ...current, colors: { ...current.colors, [state]: color } }));
   const setBalance = (die: number, value: number) =>
-    set({ balance: config.balance.map((old, index) => (index === die ? value : old)) as Config["balance"] });
+    setConfig((current) => ({
+      ...current,
+      balance: withTripleAt(current.balance, die, value),
+    }));
+
   // A change to the snake replays it, so each adjustment is seen at once.
-  function setSnake(change: Partial<Snake>) {
-    playChange.current = true;
-    set({ snake: { ...config!.snake, ...change } });
+  function setSnake(patch: Partial<Snake>) {
+    playChange = true;
+    setConfig((current) => ({ ...current, snake: { ...current.snake, ...patch } }));
   }
-  const snake = config.snake;
+
   const setHead = (light: number, level: number) =>
-    setSnake({ head: snake.head.map((old, index) => (index === light ? level : old)) as Snake["head"] });
+    setSnake({
+      head: withTripleAt(config().snake.head, light, level),
+    });
 
   async function act(action: () => Promise<string>) {
     try {
@@ -168,220 +299,452 @@ export function App() {
 
   const showOnDevice = () =>
     act(async () => {
-      await api("/api/show", { scene: { ...change, config }, seconds: DEVICE_HOLD_SECONDS });
-      return `Showing these settings on the device for ${DEVICE_HOLD_SECONDS} seconds, then the real queue returns.`;
+      await api("/api/show", ignoreResponse, {
+        scene: { ...change(), config: config() },
+        seconds: DEVICE_HOLD_SECONDS,
+      });
+      return `Showing these settings on the device for ${String(DEVICE_HOLD_SECONDS)} seconds, then the real queue returns.`;
     });
 
   const save = () =>
     act(async () => {
-      const result = await api<Config>("/api/config", config);
+      const result = await api("/api/config", parseConfig, config());
       setSaved(result);
       setConfig(result);
       return "Saved. The service is using these settings now.";
     });
 
   // The three dies side by side, each scaled so that all look as bright as the dimmest one at full value.
-  const dimmest = Math.min(...config.balance);
-  const dies = ["#FF0000", "#00FF00", "#0000FF"].map((die, index) => scaled(die, dimmest / config.balance[index]!));
-  const diesProgram = `${dies[0]} ${dies[0]} #000000 ${dies[1]} ${dies[1]} #000000 ${dies[2]} ${dies[2]}`;
+  const diesProgram = () => {
+    const balance = config().balance;
+    const dimmest = Math.min(...balance);
+    const dies = ["#FF0000", "#00FF00", "#0000FF"].map((die, index) =>
+      scaled(die, dimmest / (balance[index] ?? 1)),
+    );
+    return `${dies[0] ?? "#000000"} ${dies[0] ?? "#000000"} #000000 ${dies[1] ?? "#000000"} ${dies[1] ?? "#000000"} #000000 ${dies[2] ?? "#000000"} ${dies[2] ?? "#000000"}`;
+  };
+
   const showDiesOnDevice = () =>
     act(async () => {
-      await api("/api/play", { program: diesProgram, seconds: DEVICE_HOLD_SECONDS });
-      return `Showing the dies on the device for ${DEVICE_HOLD_SECONDS} seconds, then the real queue returns.`;
+      await api("/api/play", ignoreResponse, {
+        program: diesProgram(),
+        seconds: DEVICE_HOLD_SECONDS,
+      });
+      return `Showing the dies on the device for ${String(DEVICE_HOLD_SECONDS)} seconds, then the real queue returns.`;
     });
 
-  const changeMs = rendering?.steps.reduce((sum, step) => sum + step.ms, 0) ?? 0;
+  const changeMs = () => rendering()?.steps.reduce((sum, step) => sum + step.ms, 0) ?? 0;
 
   return (
-    <main>
+    <main class={styles.app}>
       <header>
         <h1>agent-leds workshop</h1>
         <p>
-          Tune the service's settings against the device. The lights below are what the service renders, run in the
-          firmware's own interpreter. {GAMUT === "p3" ? "This display shows Display P3." : "This display is limited to sRGB."}
+          Tune the service's settings against the device. The lights below are what the service
+          renders, run in the firmware's own interpreter.{" "}
+          {GAMUT === "p3" ? "This display shows Display P3." : "This display is limited to sRGB."}
         </p>
       </header>
 
-      <section className="stage">
-        <Strip engine={engine} trueColor={trueColor} model={model} diffusion={diffusion} frontLed={config.front_led} />
-        <div className="actions">
-          <button disabled={!change} onClick={replay}>Replay the change</button>
-          <button onClick={showOnDevice}>Show on device</button>
-          <span className={unsaved ? "status unsaved" : "status"}>{unsaved ? "Unsaved changes" : "Saved to the service"}</span>
-          <button disabled={!unsaved} onClick={() => setConfig(saved)}>Revert</button>
-          <button className="primary" disabled={!unsaved} onClick={save}>Save to the service</button>
+      <section class={styles.stage}>
+        <Strip
+          engine={props.engine}
+          trueColor={trueColor()}
+          model={model()}
+          diffusion={diffusion()}
+          frontLed={config().front_led}
+        />
+        <div class={styles.actions}>
+          <button type="button" onClick={replay}>
+            Replay the change
+          </button>
+          <button type="button" onClick={() => void showOnDevice()}>
+            Show on device
+          </button>
+          <span class={unsaved() ? `${styles.status} ${styles.unsaved}` : styles.status}>
+            {unsaved() ? "Unsaved changes" : "Saved to the service"}
+          </span>
+          <button type="button" disabled={!unsaved()} onClick={() => setConfig(saved())}>
+            Revert
+          </button>
+          <button
+            type="button"
+            class={styles.primary}
+            disabled={!unsaved()}
+            onClick={() => void save()}
+          >
+            Save to the service
+          </button>
         </div>
-        {message && <p className={message.bad ? "message bad" : "message"}>{message.text}</p>}
+        <Show when={message()} keyed>
+          {(current) => (
+            <p class={current.bad ? `${styles.message} ${styles.bad}` : styles.message}>
+              {current.text}
+            </p>
+          )}
+        </Show>
       </section>
 
-      <div className="panels">
+      <div class={styles.panels}>
         <section>
           <h2>Queue</h2>
-          <div className="row">
-            {STATES.map((state) => (
-              <button key={state} className="add" onClick={() => changeQueue([...items, item(state)], state)}>
-                <Swatch color={config.colors[state]} trueColor={trueColor} model={model} /> + {state}
-              </button>
-            ))}
+          <div class={styles.row}>
+            <For each={STATES}>
+              {(state) => (
+                <button type="button" onClick={() => changeQueue([...items(), item(state)], state)}>
+                  <Swatch color={config().colors[state]} trueColor={trueColor()} model={model()} />{" "}
+                  + {state}
+                </button>
+              )}
+            </For>
           </div>
-          <ol className="queue">
-            {inQueueOrder(items).map((entry) => (
-              <li key={entry.id}>
-                <Swatch color={config.colors[entry.state]} trueColor={trueColor} model={model} />
-                <select
-                  value={entry.state}
-                  onChange={(event) => {
-                    const state = event.target.value as State;
-                    changeQueue(items.map((other) => (other.id === entry.id ? { ...other, state } : other)), state);
-                  }}
-                >
-                  {STATES.map((state) => <option key={state}>{state}</option>)}
-                </select>
-                <button aria-label="Remove" onClick={() => changeQueue(items.filter((other) => other.id !== entry.id), null)}>×</button>
-              </li>
-            ))}
-            {items.length === 0 && <li className="empty">Nothing in the queue: the lights are off.</li>}
+          <ol class={styles.queue}>
+            <For
+              each={inQueueOrder(items())}
+              keyed={(entry) => entry.id}
+              fallback={<li class={styles.empty}>Nothing in the queue: the lights are off.</li>}
+            >
+              {(entry) => (
+                <li>
+                  <Swatch
+                    color={config().colors[entry().state]}
+                    trueColor={trueColor()}
+                    model={model()}
+                  />
+                  <select
+                    value={entry().state}
+                    onChange={(event) => {
+                      const state = event.currentTarget.value;
+                      if (!isState(state)) return;
+                      changeQueue(
+                        items().map((other) =>
+                          other.id === entry().id ? { ...other, state } : other,
+                        ),
+                        state,
+                      );
+                    }}
+                  >
+                    <For each={STATES}>{(state) => <option>{state}</option>}</For>
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="Remove"
+                    onClick={() =>
+                      changeQueue(
+                        items().filter((other) => other.id !== entry().id),
+                        null,
+                      )
+                    }
+                  >
+                    ×
+                  </button>
+                </li>
+              )}
+            </For>
           </ol>
-          <div className="row">
-            {Object.entries(PRESETS).map(([name, states]) => (
-              <button key={name} onClick={() => changeQueue(states.map(item), null)}>{name}</button>
-            ))}
+          <div class={styles.row}>
+            <For each={Object.entries(PRESETS)}>
+              {([name, states]) => (
+                <button type="button" onClick={() => changeQueue(states.map(item), null)}>
+                  {name}
+                </button>
+              )}
+            </For>
           </div>
-          <p className="note">A test queue for this page only. Adding an item or changing its state plays the change.</p>
+          <p class={styles.note}>
+            A test queue for this page only. Adding an item or changing its state plays the change.
+          </p>
         </section>
 
         <section>
           <h2>Change animation</h2>
-          <p className="note">
-            The lights fade out. A head in the new state's color crosses the strip toward the front of the queue and
-            pulls the new queue in as its tail. The queue then rises to full in a wave from its front to its back: each light, the front one included, goes dark just before the wave reaches it, then rises at an even pace.
+          <p class={styles.note}>
+            The lights fade out. A head in the new state's color crosses the strip toward the front
+            of the queue and pulls the new queue in as its tail. The queue then rises to full in a
+            wave from its front to its back: each light, the front one included, goes dark just
+            before the wave reaches it, then rises at an even pace.
           </p>
           <h3>Head</h3>
-          {["Front", "Middle", "Back"].map((light, index) => (
-            <Slider key={light} label={light} value={snake.head[index]!} min={0} max={1} step={0.05}
-              title={index === 1 ? "brightness of the head's middle light" : `brightness of the head's ${light.toLowerCase()} light; at 0 the head has no ${light.toLowerCase()} light`}
-              onChange={(level) => setHead(index, level)} />
-          ))}
-          <label className="toggle">
-            <input type="checkbox" checked={snake.gap} onChange={(event) => setSnake({ gap: event.target.checked })} />
+          <For each={["Front", "Middle", "Back"]}>
+            {(light, index) => (
+              <Slider
+                label={light}
+                value={config().snake.head[index()] ?? 0}
+                min={0}
+                max={1}
+                step={0.05}
+                title={
+                  index() === 1
+                    ? "brightness of the head's middle light"
+                    : `brightness of the head's ${light.toLowerCase()} light; at 0 the head has no ${light.toLowerCase()} light`
+                }
+                onChange={(level) => setHead(index(), level)}
+              />
+            )}
+          </For>
+          <label class={styles.toggle}>
+            <input
+              type="checkbox"
+              checked={config().snake.gap}
+              onChange={(event) => setSnake({ gap: event.currentTarget.checked })}
+            />
             Blank space between head and tail
           </label>
           <h3>Tail</h3>
-          <Slider label="Brightness" title="brightness of the queue while it is pulled in" value={snake.tail}
-            min={0} max={1} step={0.05} onChange={(tail) => setSnake({ tail })} />
+          <Slider
+            label="Brightness"
+            title="brightness of the queue while it is pulled in"
+            value={config().snake.tail}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(tail) => setSnake({ tail })}
+          />
           <h3>Timing</h3>
-          <Slider label="Fade out ms" title="how long the old queue takes to go dark" value={snake.fade_out_ms}
-            min={10} max={1500} step={10} onChange={(fade_out_ms) => setSnake({ fade_out_ms })} />
-          <Slider label="Step ms" title="the pace of the rest: how long the head, and then the wave, takes to move on one light; each light rises over seven steps" value={snake.step_ms}
-            min={20} max={400} step={5} onChange={(step_ms) => setSnake({ step_ms })} />
-          <p className="note">
-            {change
-              ? `The change takes ${(changeMs / 1000).toFixed(2)} s in ${rendering?.steps.length === 1 ? "one program" : `${rendering?.steps.length ?? 0} programs`}.`
-              : "Add an item to the queue to see the change."}
+          <Slider
+            label="Fade out ms"
+            title="how long the old queue takes to go dark"
+            value={config().snake.fade_out_ms}
+            min={10}
+            max={1500}
+            step={10}
+            onChange={(fade_out_ms) => setSnake({ fade_out_ms })}
+          />
+          <Slider
+            label="Step ms"
+            title="the pace of the rest: how long the head, and then the wave, takes to move on one light; each light rises over seven steps"
+            value={config().snake.step_ms}
+            min={20}
+            max={400}
+            step={5}
+            onChange={(step_ms) => setSnake({ step_ms })}
+          />
+          <p class={styles.note}>
+            {`The change takes ${(changeMs() / 1000).toFixed(2)} s in ${
+              rendering()?.steps.length === 1
+                ? "one program"
+                : `${String(rendering()?.steps.length ?? 0)} programs`
+            }.`}
           </p>
           <details>
             <summary>Programs the service writes</summary>
-            {rendering?.steps.map((step, index) => (
-              <Program key={index} title={`Change, part ${index + 1} · ${(step.ms / 1000).toFixed(2)} s`} text={step.program} />
-            ))}
-            {rendering && <Program title="Then, held" text={rendering.steady} />}
+            <For each={rendering()?.steps ?? []}>
+              {(step, index) => (
+                <Program
+                  title={`Change, part ${String(index() + 1)} · ${(step.ms / 1000).toFixed(2)} s`}
+                  text={step.program}
+                />
+              )}
+            </For>
+            <Show when={rendering()} keyed>
+              {(current) => <Program title="Then, held" text={current.steady} />}
+            </Show>
           </details>
         </section>
 
         <section>
           <h2>Clearing lights</h2>
-          <p className="note">
-            A session whose turn has ended keeps its light until you have looked at it in the desktop app, and then
-            for the minutes below. That covers stopped sessions and ones that only ended on a question. A prompt the
-            agent is blocked on, or an error, stays until it is dealt with. Any session that has been silent for the
-            days below is dropped, whatever its state.
+          <p class={styles.note}>
+            A session whose turn has ended keeps its light until you have looked at it in the
+            desktop app, and then for the minutes below. That covers stopped sessions and ones that
+            only ended on a question. A prompt the agent is blocked on, or an error, stays until it
+            is dealt with. Any session that has been silent for the days below is dropped, whatever
+            its state.
           </p>
-          <label className="field">
+          <label class={styles.field}>
             After read, minutes
-            <Whole value={config.keep_read_minutes} min={0} max={1440} onChange={(keep_read_minutes) => set({ keep_read_minutes })} />
+            <Whole
+              value={config().keep_read_minutes}
+              min={0}
+              max={1440}
+              onChange={(keep_read_minutes) => updateConfig({ keep_read_minutes })}
+            />
           </label>
-          <label className="field">
+          <label class={styles.field}>
             Silent, days
-            <Whole value={config.abandon_days} min={1} max={365} onChange={(abandon_days) => set({ abandon_days })} />
+            <Whole
+              value={config().abandon_days}
+              min={1}
+              max={365}
+              onChange={(abandon_days) => updateConfig({ abandon_days })}
+            />
           </label>
         </section>
 
         <section>
           <h2>Colors</h2>
-          <table className="colors">
+          <table class={styles.colors}>
             <thead>
-              <tr><th>State</th><th>Hue</th><th>Pick the look</th><th>Sent</th></tr>
+              <tr>
+                <th>State</th>
+                <th>Hue</th>
+                <th>Pick the look</th>
+                <th>Sent</th>
+              </tr>
             </thead>
             <tbody>
-              {STATES.map((state) => (
-                <tr key={state}>
-                  <td><Swatch color={config.colors[state]} trueColor={trueColor} model={model} /> {state}</td>
-                  <td><HexInput value={config.colors[state]} onChange={(color) => setColor(state, color)} /></td>
-                  <td>
-                    <input
-                      type="color"
-                      value={appearanceHex(fromHex(config.colors[state])!, model).toLowerCase()}
-                      onChange={(event) => setColor(state, toHex(deviceColorFor(event.target.value, model)!))}
-                    />
-                  </td>
-                  <td><code>{rendering?.lit[state]}</code></td>
-                </tr>
-              ))}
+              <For each={STATES}>
+                {(state) => (
+                  <tr>
+                    <td>
+                      <Swatch
+                        color={config().colors[state]}
+                        trueColor={trueColor()}
+                        model={model()}
+                      />{" "}
+                      {state}
+                    </td>
+                    <td>
+                      <HexInput
+                        value={config().colors[state]}
+                        onChange={(color) => setColor(state, color)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="color"
+                        value={appearanceHex(
+                          fromHex(config().colors[state]) ?? [0, 0, 0],
+                          model(),
+                        ).toLowerCase()}
+                        onInput={(event) => {
+                          const rgb = deviceColorFor(event.currentTarget.value, model());
+                          if (rgb) setColor(state, toHex(rgb));
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <code>{rendering()?.lit[state]}</code>
+                    </td>
+                  </tr>
+                )}
+              </For>
             </tbody>
           </table>
-          <p className="note">
-            A state's color sets its hue. "Pick the look" chooses the color you want to see and works out the hue for it.
-            "Sent" is that hue scaled so every state looks equally bright.
+          <p class={styles.note}>
+            A state's color sets its hue. "Pick the look" chooses the color you want to see and
+            works out the hue for it. "Sent" is that hue scaled so every state looks equally bright.
           </p>
-          <div className="row">
-            {palettes.map((palette) => (
-              <button key={palette.name} className={same(palette.colors, config.colors) ? "chosen" : ""}
-                onClick={() => set({ colors: palette.colors })}>
-                {STATES.map((state) => <Swatch key={state} color={palette.colors[state]} trueColor={trueColor} model={model} />)} {palette.name}
-              </button>
-            ))}
+          <div class={styles.row}>
+            <For each={props.palettes}>
+              {(palette) => (
+                <button
+                  type="button"
+                  class={same(palette.colors, config().colors) ? styles.chosen : undefined}
+                  onClick={() => updateConfig({ colors: palette.colors })}
+                >
+                  <For each={STATES}>
+                    {(state) => (
+                      <Swatch
+                        color={palette.colors[state]}
+                        trueColor={trueColor()}
+                        model={model()}
+                      />
+                    )}
+                  </For>{" "}
+                  {palette.name}
+                </button>
+              )}
+            </For>
           </div>
         </section>
 
         <section>
           <h2>Brightness</h2>
-          <Slider label="Overall" value={config.brightness} min={0} max={255} step={1} onChange={(brightness) => set({ brightness })} />
-          <label className="field">
+          <Slider
+            label="Overall"
+            value={config().brightness}
+            min={0}
+            max={255}
+            step={1}
+            onChange={(brightness) => updateConfig({ brightness })}
+          />
+          <label class={styles.field}>
             Front of queue
-            <select value={config.front_led} onChange={(event) => set({ front_led: Number(event.target.value) })}>
+            <select
+              value={config().front_led}
+              onChange={(event) => updateConfig({ front_led: Number(event.currentTarget.value) })}
+            >
               <option value={7}>light 7</option>
               <option value={0}>light 0</option>
             </select>
           </label>
           <h2>Equal brightness</h2>
-          <p className="note">
-            How bright each die looks at full value, relative to the others. Show the dies on the device and move the
-            sliders until the red, green and blue pairs look equally bright.
+          <p class={styles.note}>
+            How bright each die looks at full value, relative to the others. Show the dies on the
+            device and move the sliders until the red, green and blue pairs look equally bright.
           </p>
-          {["Red", "Green", "Blue"].map((die, index) => (
-            <Slider key={die} label={die} value={config.balance[index]!} min={0.02} max={1} step={0.01} onChange={(value) => setBalance(index, value)} />
-          ))}
-          <div className="row">
-            <button onClick={() => run(diesProgram) && setMessage(null)}>Show dies here</button>
-            <button onClick={showDiesOnDevice}>Show dies on device</button>
+          <For each={["Red", "Green", "Blue"]}>
+            {(die, index) => (
+              <Slider
+                label={die}
+                value={config().balance[index()] ?? 0.02}
+                min={0.02}
+                max={1}
+                step={0.01}
+                onChange={(value) => setBalance(index(), value)}
+              />
+            )}
+          </For>
+          <div class={styles.row}>
+            <button type="button" onClick={() => run(diesProgram()) && setMessage(null)}>
+              Show dies here
+            </button>
+            <button type="button" onClick={() => void showDiesOnDevice()}>
+              Show dies on device
+            </button>
           </div>
         </section>
 
         <section>
           <h2>Preview look</h2>
-          <label className="toggle">
-            <input type="checkbox" checked={trueColor} onChange={(event) => setTrueColor(event.target.checked)} />
+          <label class={styles.toggle}>
+            <input
+              type="checkbox"
+              checked={trueColor()}
+              onChange={(event) => setTrueColor(event.currentTarget.checked)}
+            />
             True color
           </label>
-          <Slider label="Exposure" value={model.exposure} min={0.25} max={4} step={0.05} disabled={!trueColor}
-            onChange={(exposure) => setModel({ ...model, exposure })} />
-          <Slider label="Response" value={model.response} min={0.2} max={2.4} step={0.05} disabled={!trueColor}
-            onChange={(response) => setModel({ ...model, response })} />
-          <Slider label="Diffusion" value={diffusion} min={0} max={1} step={0.05} disabled={!trueColor}
-            onChange={setDiffusion} />
-          <button disabled={!trueColor} onClick={() => { setModel(DEFAULT_MODEL); setDiffusion(DEFAULT_DIFFUSION); }}>Reset</button>
-          <p className="note">
-            {trueColor
+          <Slider
+            label="Exposure"
+            value={model().exposure}
+            min={0.25}
+            max={4}
+            step={0.05}
+            disabled={!trueColor()}
+            onChange={(exposure) => setModel((current) => ({ ...current, exposure }))}
+          />
+          <Slider
+            label="Response"
+            value={model().response}
+            min={0.2}
+            max={2.4}
+            step={0.05}
+            disabled={!trueColor()}
+            onChange={(response) => setModel((current) => ({ ...current, response }))}
+          />
+          <Slider
+            label="Diffusion"
+            value={diffusion()}
+            min={0}
+            max={1}
+            step={0.05}
+            disabled={!trueColor()}
+            onChange={setDiffusion}
+          />
+          <button
+            type="button"
+            disabled={!trueColor()}
+            onClick={() => {
+              setModel(DEFAULT_MODEL);
+              setDiffusion(DEFAULT_DIFFUSION);
+            }}
+          >
+            Reset
+          </button>
+          <p class={styles.note}>
+            {trueColor()
               ? "How this page draws the lights; nothing here is saved to the service. The defaults were matched against the device by eye. True color models the Pro's WS2816 LEDs: light linear in the value, near single-wavelength dies, white-balanced by the firmware. The model comes from the datasheet, so tune it against the device."
               : "Showing each value as the screen color with the same hex. On the device, dim values are much brighter and mixed colors lean toward their weaker die."}
           </p>
@@ -391,55 +754,96 @@ export function App() {
   );
 }
 
-function Strip(props: { engine: Engine; trueColor: boolean; model: Model; diffusion: number; frontLed: number }) {
-  const [frame, setFrame] = useState<RGB[]>(() => Array<RGB>(LED_COUNT).fill([0, 0, 0]));
-  useEffect(() => {
-    let request = 0;
-    let last = "";
-    const tick = () => {
-      const next = props.engine.step(performance.now());
-      // Most frames are identical once a program settles; skip the re-render.
-      if (next.join() !== last) {
-        last = next.join();
-        setFrame(next);
-      }
-      request = requestAnimationFrame(tick);
-    };
-    request = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(request);
-  }, [props.engine]);
+function Strip(props: {
+  engine: Engine;
+  trueColor: boolean;
+  model: Model;
+  diffusion: number;
+  frontLed: number;
+}): JSX.Element {
+  const [frame, setFrame] = createSignal<RGB[]>(
+    Array.from({ length: LED_COUNT }, (): RGB => [0, 0, 0]),
+  );
 
-  const near = props.frontLed === 0 ? LED_COUNT - 1 : 0;
+  createEffect(
+    () => props.engine,
+    (currentEngine) => {
+      let request = 0;
+      let last = "";
+      const tick = () => {
+        const next = currentEngine.step(performance.now());
+        // Most frames are identical once a program settles; skip the update.
+        const signature = next.join();
+        if (signature !== last) {
+          last = signature;
+          setFrame(next);
+        }
+        request = requestAnimationFrame(tick);
+      };
+      request = requestAnimationFrame(tick);
+      return () => cancelAnimationFrame(request);
+    },
+  );
+
+  const near = () => (props.frontLed === 0 ? LED_COUNT - 1 : 0);
   return (
-    <div className="strip">
-      <div className="lights" style={{ filter: props.trueColor ? `blur(${props.diffusion * 14}px)` : undefined }}>
-        {frame.map((rgb, led) => {
-          const color = css(rgb, props.trueColor, props.model, GAMUT);
-          return <i key={led} style={{ background: color, boxShadow: props.trueColor ? `0 0 28px 6px ${color}` : undefined }} />;
-        })}
+    <div class={styles.strip}>
+      <div
+        class={styles.lights}
+        style={{ filter: props.trueColor ? `blur(${String(props.diffusion * 14)}px)` : undefined }}
+      >
+        <For each={frame()} keyed={false}>
+          {(rgb) => {
+            const color = () => css(rgb(), props.trueColor, props.model, GAMUT);
+            return (
+              <i
+                style={{
+                  background: color(),
+                  "box-shadow": props.trueColor ? `0 0 28px 6px ${color()}` : undefined,
+                }}
+              />
+            );
+          }}
+        </For>
       </div>
-      <div className="indexes">
-        {frame.map((_, led) => (
-          <span key={led}>
-            {led}
-            {led === props.frontLed && <b>front of queue · far from you</b>}
-            {led === near && <b>near you</b>}
-          </span>
-        ))}
+      <div class={styles.indexes}>
+        <For each={frame()} keyed={false}>
+          {(_, led) => (
+            <span>
+              {led}
+              <Show when={led === props.frontLed}>
+                <b>front of queue · far from you</b>
+              </Show>
+              <Show when={led === near()}>
+                <b>near you</b>
+              </Show>
+            </span>
+          )}
+        </For>
       </div>
     </div>
   );
 }
 
-function Swatch(props: { color: string; trueColor: boolean; model: Model }) {
-  return <i className="swatch" style={{ background: css(fromHex(props.color)!, props.trueColor, props.model, GAMUT) }} />;
+function Swatch(props: { color: string; trueColor: boolean; model: Model }): JSX.Element {
+  return (
+    <i
+      class={styles.swatch}
+      style={{
+        background: css(fromHex(props.color) ?? [0, 0, 0], props.trueColor, props.model, GAMUT),
+      }}
+    />
+  );
 }
 
-function Program(props: { title: string; text: string }) {
+function Program(props: { title: string; text: string }): JSX.Element {
   return (
-    <figure className="program">
+    <figure class={styles.program}>
       <figcaption>
-        {props.title} <span className="count">{bytes(props.text)} / {MAX_BYTES} bytes</span>
+        {props.title}{" "}
+        <span class={styles.count}>
+          {bytes(props.text)} / {MAX_BYTES} bytes
+        </span>
       </figcaption>
       <pre>{props.text}</pre>
     </figure>
@@ -447,11 +851,28 @@ function Program(props: { title: string; text: string }) {
 }
 
 /** A whole number within a range. */
-function Whole(props: { value: number; min: number; max: number; onChange: (value: number) => void }) {
-  const { min, max } = props;
+function Whole(props: {
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+}): JSX.Element {
   return (
-    <input type="number" min={min} max={max} step={1} value={props.value}
-      onChange={(event) => props.onChange(Math.min(max, Math.max(min, Math.round(Number(event.target.value) || 0))))} />
+    <input
+      type="number"
+      min={props.min}
+      max={props.max}
+      step={1}
+      value={props.value}
+      onInput={(event) =>
+        props.onChange(
+          Math.min(
+            props.max,
+            Math.max(props.min, Math.round(Number(event.currentTarget.value) || 0)),
+          ),
+        )
+      }
+    />
   );
 }
 
@@ -464,29 +885,41 @@ function Slider(props: {
   step: number;
   disabled?: boolean;
   onChange(value: number): void;
-}) {
+}): JSX.Element {
   return (
-    <label className="field" title={props.title}>
+    <label class={styles.field} title={props.title}>
       {props.label}
-      <input type="range" min={props.min} max={props.max} step={props.step} value={props.value} disabled={props.disabled}
-        onChange={(event) => props.onChange(Number(event.target.value))} />
+      <input
+        type="range"
+        min={props.min}
+        max={props.max}
+        step={props.step}
+        value={props.value}
+        disabled={props.disabled}
+        onInput={(event) => props.onChange(Number(event.currentTarget.value))}
+      />
       <output>{props.value}</output>
     </label>
   );
 }
 
 /** A hex field that only reports complete, valid colors, so typing never breaks the scene. */
-function HexInput(props: { value: string; onChange(color: string): void }) {
-  const [text, setText] = useState(props.value);
-  useEffect(() => setText(props.value), [props.value]);
+function HexInput(props: { value: string; onChange(color: string): void }): JSX.Element {
+  const [text, setText] = createSignal(props.value);
+  createEffect(
+    () => props.value,
+    (value) => {
+      setText(value);
+    },
+  );
   return (
     <input
-      className={fromHex(text) ? "hex" : "hex bad"}
-      value={text}
-      spellCheck={false}
-      onChange={(event) => {
-        setText(event.target.value);
-        const rgb = fromHex(event.target.value);
+      class={fromHex(text()) ? styles.hex : `${styles.hex} ${styles.hexBad}`}
+      value={text()}
+      spellcheck={false}
+      onInput={(event) => {
+        setText(event.currentTarget.value);
+        const rgb = fromHex(event.currentTarget.value);
         if (rgb) props.onChange(toHex(rgb));
       }}
     />

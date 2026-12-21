@@ -3,19 +3,31 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --hot server.ts",
-    "test": "bun test",
-    "check": "tsc --noEmit",
-    "previews": "bun previews.ts"
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "start": "node --import tsx server.ts",
+    "test": "vp test run",
+    "check": "vp check",
+    "fmt": "vp fmt",
+    "fmt:check": "vp fmt --check",
+    "previews": "node --import tsx previews.ts"
   },
   "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "@hono/node-server": "^2.1.13",
+    "@solidjs/web": "^2.0.6",
+    "hono": "^5.0.4",
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "typescript": "^7.0.2"
-  }
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite-plus": "1.11.1"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@11.25.0"
 }

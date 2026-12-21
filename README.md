@@ -70,6 +70,6 @@ cargo test && cargo clippy --all-targets
 CI runs these, and the workshop's tests, on every push to `master` on Apple silicon and Intel Macs.
 
 - [docs/design.md](docs/design.md) explains how the service works and lists its open questions.
-- `prototype/` is a workshop page for tuning the settings against the card: `cd prototype && bun install && bun run dev`. It runs what `agent-leds` renders through the firmware's own interpreter, so it shows what the card will do. `bun test` there checks the color model and the rendered programs.
-- `bun run previews` in `prototype/` redraws the pictures above; run it after changing rendering, defaults or palettes.
+- `prototype/` is a workshop page for tuning the settings against the card: `cd prototype && pnpm install && pnpm run dev`. It runs what `agent-leds` renders through the firmware's own interpreter, so it shows what the card will do. `pnpm test` there checks the color model and the rendered programs.
+- `pnpm run previews` in `prototype/` redraws the pictures above; run it after changing rendering, defaults or palettes.
 - Pushing a `v*` tag releases: [dist](https://opensource.axo.dev/cargo-dist/) builds the binaries and updates the Homebrew tap.

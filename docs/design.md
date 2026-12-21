@@ -84,7 +84,7 @@ Each module owns one concern; the ones that touch the system are thin.
 
 ## Workshop
 
-`prototype/` is a page for tuning the service's settings against the device. It is not part of the package: it needs [Bun](https://bun.sh) and `agent-leds` on the `PATH`, and talks to the running service. The colors that reach your eye have not been measured, so its "true color" view is a datasheet model to tune against the device.
+`prototype/` is a page for tuning the service's settings against the device. It is not part of the package: it needs [Node.js](https://nodejs.org) 24+, [pnpm](https://pnpm.io), and `agent-leds` on the `PATH`, and talks to the running service. The colors that reach your eye have not been measured, so its "true color" view is a datasheet model to tune against the device.
 
 - The lights on the page are what the installed `agent-leds` binary renders for a test queue, run in the firmware's own interpreter (`vendor/sdled.wasm`, from the SidePulse project). So the page shows what the device will do.
 - Every setting is on the page: the snake, when lights clear, the state colors and palettes, overall brightness, the front light and the die balance. Changes apply to the page only until "Save to the service", which replaces the service's settings at once. "Revert" returns to what the service has.
