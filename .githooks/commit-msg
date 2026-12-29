@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -eu
+
+msg_file="${1:?commit-msg hook requires commit message file path}"
+
+if grep -Eiq '^[[:space:]]*co-authored-by:[[:space:]].*(claude|anthropic|gemini|antigravity|copilot|chatgpt|openai|cursor|codex|windsurf|aider|devin)' "$msg_file"; then
+  printf '%s\n' \
+    'ERROR: Commit message contains an AI co-author trailer (`Co-Authored-By:`).' \
+    'Remove the AI Co-Authored-By line and re-commit.' >&2
+  exit 1
+fi

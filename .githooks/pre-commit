@@ -1,0 +1,57 @@
+#!/usr/bin/env sh
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+# 1. Fast staged-file format & lint in prototype/ via Vite+
+if printf '%s\n' "$staged_files" | grep -Eq '^prototype/'; then
+  pnpm --dir prototype exec vp staged
+fi
+
+# 2. Conditional Svelte 5 template & Runes typecheck when Svelte files are staged
+if printf '%s\n' "$staged_files" | grep -Eq '^prototype/src/.*\.svelte(\.ts)?$'; then
+  pnpm --dir prototype run check:svelte
+fi
+
+# 3. File-size ceiling check (<= 650 LOC) when workshop source/lint/scripts change
+if printf '%s\n' "$staged_files" | grep -Eq '^prototype/(src|lint|scripts)/'; then
+  pnpm --dir prototype run lint:size
+fi
+
+# 4. Scan staged diff for accidentally committed secrets
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --staged --no-banner --redact
+else
+  echo "warn: gitleaks not installed; skipping staged secret scan (brew install gitleaks)" >&2
+fi
+
+# 5. Rust formatting on staged .rs files
+staged_rs="$(printf '%s\n' "$staged_files" | grep -E '\.rs$' || true)"
+if [ -n "$staged_rs" ]; then
+  printf '%s\n' "$staged_rs" | tr '\n' '\0' | xargs -0 rustfmt --edition 2024 --check
+fi
+
+# 6. Unused Rust direct dependencies when Cargo.toml is staged
+if printf '%s\n' "$staged_files" | grep -Eq '^Cargo\.toml$'; then
+  if command -v cargo-machete >/dev/null 2>&1; then
+    cargo machete
+  else
+    echo "warn: cargo-machete not installed; skipping unused Rust dep check (cargo install cargo-machete --locked)" >&2
+  fi
+fi
+
+# 7. Lint staged GitHub Actions workflows (excluding cargo-dist generated release.yml)
+staged_workflows="$(printf '%s\n' "$staged_files" | grep -E '^\.github/workflows/.*\.ya?ml$' | grep -vE '^\.github/workflows/release\.ya?ml$' || true)"
+if [ -n "$staged_workflows" ]; then
+  if command -v actionlint >/dev/null 2>&1; then
+    printf '%s\n' "$staged_workflows" | tr '\n' '\0' | xargs -0 actionlint
+  else
+    echo "warn: actionlint not installed; skipping workflow lint (brew install actionlint)" >&2
+  fi
+fi

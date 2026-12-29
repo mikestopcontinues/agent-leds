@@ -7,6 +7,13 @@ on:
     branches: [master]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
   check:
     strategy:
@@ -15,7 +22,7 @@ jobs:
         os: [macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -27,7 +34,7 @@ jobs:
       - run: cargo build && echo "$PWD/target/debug" >> "$GITHUB_PATH"
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.25.0
+          version: 12.30.1
       - uses: actions/setup-node@v4
         with:
           node-version: 24

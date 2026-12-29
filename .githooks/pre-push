@@ -1,0 +1,55 @@
+#!/usr/bin/env sh
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+base_ref=""
+if git rev-parse --verify --quiet '@{upstream}' >/dev/null 2>&1; then
+  base_ref='@{upstream}'
+elif git rev-parse --verify --quiet 'origin/master' >/dev/null 2>&1; then
+  base_ref='origin/master'
+elif git rev-parse --verify --quiet 'HEAD~1' >/dev/null 2>&1; then
+  base_ref='HEAD~1'
+fi
+
+if [ -n "$base_ref" ]; then
+  changed_files="$(git diff --name-only "$base_ref"...HEAD 2>/dev/null || git diff --name-only "$base_ref" HEAD)"
+else
+  changed_files="$(git diff-tree --no-commit-id --name-only -r HEAD)"
+fi
+
+# 1. Full workshop checks (vp check --deny-warnings, svelte-check --fail-on-warnings, lint:size, knip)
+pnpm --dir prototype run check
+
+# 2. Ensure `agent-leds` is available for workshop firmware tests
+if ! command -v agent-leds >/dev/null 2>&1; then
+  if [ ! -x "$repo_root/target/debug/agent-leds" ]; then
+    cargo build
+  fi
+  export PATH="$repo_root/target/debug:$PATH"
+fi
+
+pnpm --dir prototype run test
+
+# 3. Workflow linting when hand-maintained GitHub Actions workflows changed
+changed_workflows="$(printf '%s\n' "$changed_files" | grep -E '^\.github/workflows/.*\.ya?ml$' | grep -vE '^\.github/workflows/release\.ya?ml$' || true)"
+if [ -n "$changed_workflows" ]; then
+  if command -v actionlint >/dev/null 2>&1; then
+    printf '%s\n' "$changed_workflows" | tr '\n' '\0' | xargs -0 actionlint
+  else
+    echo "warn: actionlint not installed; skipping workflow lint (brew install actionlint)" >&2
+  fi
+fi
+
+# 4. Full Rust quality gate when Rust code, manifests, or lint config changed
+if printf '%s\n' "$changed_files" | grep -Eq '^(src/|tests/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$)'; then
+  cargo fmt --check
+  cargo clippy --all-targets -- -D warnings
+  cargo test
+  if command -v cargo-machete >/dev/null 2>&1; then
+    cargo machete
+  else
+    echo "warn: cargo-machete not installed; skipping unused Rust dep check (cargo install cargo-machete --locked)" >&2
+  fi
+fi
