@@ -1,0 +1,406 @@
+.stage {
+  position: sticky;
+  top: 10px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--bg-elevated) 95%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 18px 36px -18px rgb(0 0 0 / 85%);
+}
+
+.telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.telemetryLeft,
+.telemetryRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pill,
+.pillSaved,
+.metaChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  line-height: 1.3;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pill {
+  color: var(--text-secondary);
+  background: var(--well);
+  border: 1px solid var(--line);
+}
+
+.pillActive {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgb(110 168 255 / 35%);
+}
+
+.pillDirty {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: rgb(245 184 65 / 35%);
+  font-weight: 500;
+}
+
+.pillDevice {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: rgb(74 222 128 / 35%);
+  font-weight: 500;
+}
+
+.pillSaved {
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.metaChip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.liveDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+/* Physical SidePulse Pro SD edge simulation */
+.hardwareBezel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  background: linear-gradient(180deg, #0b0c10 0%, #050608 100%);
+  border: 1px solid #232836;
+  border-radius: var(--radius-md);
+}
+
+.orientationBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.edgeLabel {
+  white-space: nowrap;
+}
+
+.edgeStrong {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.hardwareMark {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: #8d96aa;
+}
+
+.diffuserHousing {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 10px;
+  background: #040507;
+  border: 1px solid #1a1e28;
+  border-radius: 8px;
+}
+
+.opticsBloom {
+  position: absolute;
+  inset: 18px 10px;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 10px;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.bloomCell {
+  height: 24px;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.ledRow {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ledButton {
+  display: flex;
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+}
+
+.legendRow {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 10px;
+  padding: 2px 11px 0;
+}
+
+.legendCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ledFace {
+  width: 100%;
+  height: 24px;
+  border-radius: 6px;
+  background: #14171f;
+  border: 1px solid rgb(255 255 255 / 6%);
+  transition: border-color 120ms ease;
+}
+
+.ledLit {
+  border-color: rgb(255 255 255 / 22%);
+}
+
+.ledIndex {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.frontMarker,
+.nearMarker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  font-size: 9px;
+  font-weight: 700;
+  border-radius: 3px;
+}
+
+.frontMarker {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.nearMarker {
+  color: var(--text-secondary);
+  background: var(--control);
+  border: 1px solid var(--line-strong);
+}
+
+.ledState {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.progressTrack {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.progressFill {
+  height: 100%;
+  transform-origin: left center;
+  background: var(--accent);
+}
+
+.ledTooltip {
+  z-index: 70;
+  min-width: 170px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text);
+  background: #1c202c;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 55%);
+}
+
+.tooltipHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+
+  strong {
+    color: var(--text);
+  }
+}
+
+.tooltipMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+
+  code {
+    color: var(--text);
+    font-size: 11px;
+  }
+}
+
+.actionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.actionGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn,
+.btnGhost,
+.btnPrimary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.btn {
+  color: var(--text);
+  background: var(--control);
+  border: 1px solid var(--line);
+
+  &:hover:not(:disabled) {
+    background: var(--control-hover);
+    border-color: var(--line-strong);
+  }
+}
+
+.btnGhost {
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--line);
+
+  &:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--well);
+    border-color: var(--line-strong);
+  }
+}
+
+.btnPrimary {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  font-weight: 600;
+
+  &:hover:not(:disabled) {
+    filter: brightness(1.07);
+  }
+
+  &:disabled {
+    color: var(--muted);
+    background: var(--well);
+    border-color: var(--line);
+    opacity: 0.7;
+  }
+}
+
+.statusBanner {
+  margin: 0;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.bad {
+  color: var(--bad);
+  background: var(--bad-soft);
+  border-color: rgb(255 107 120 / 35%);
+}
+
+@media (max-width: 640px) {
+  .stage {
+    position: static;
+    padding: 12px;
+  }
+
+  .hardwareMark {
+    display: none;
+  }
+
+  .ledRow,
+  .opticsBloom,
+  .legendRow {
+    gap: 6px;
+  }
+
+  .ledFace,
+  .bloomCell {
+    height: 18px;
+  }
+
+  .ledState {
+    display: none;
+  }
+}

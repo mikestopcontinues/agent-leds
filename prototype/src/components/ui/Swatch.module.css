@@ -1,0 +1,14 @@
+.swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  flex-shrink: 0;
+}
+
+.sm {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}

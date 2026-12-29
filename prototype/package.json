@@ -3,31 +3,47 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/write-cachedir-tag.mjs",
     "dev": "vp dev",
-    "build": "vp build",
+    "build": "vp build && node scripts/write-cachedir-tag.mjs",
     "preview": "vp preview",
     "start": "node --import tsx server.ts",
     "test": "vp test run",
-    "check": "vp check",
+    "test:e2e": "playwright test",
+    "check:vp": "vp check --deny-warnings",
+    "check:svelte": "svelte-check --tsconfig ./tsconfig.svelte.json --fail-on-warnings",
+    "lint:size": "node scripts/check-file-size.mjs",
+    "knip": "knip",
+    "check": "pnpm run check:vp && pnpm run check:svelte && pnpm run lint:size && pnpm run knip",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
     "previews": "node --import tsx previews.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.13",
-    "@solidjs/web": "^2.0.6",
-    "hono": "5.0.3",
-    "solid-js": "^2.0.6"
+    "@hono/node-server": "^2.2.0",
+    "@lucide/svelte": "^1.96.0",
+    "bits-ui": "^2.24.4",
+    "hono": "5.0.6",
+    "runed": "^0.38.0",
+    "svelte": "^5.63.1",
+    "svelte-sonner": "^1.2.3",
+    "valibot": "^1.6.0"
   },
   "devDependencies": {
-    "@solidjs/vite-plugin": "^3.0.1",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@sveltejs/mcp": "^0.1.31",
+    "@sveltejs/ts-content-mapper": "^0.2.2",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
+    "knip": "^6.59.0",
+    "svelte-check": "^4.8.2",
+    "tsx": "^4.23.18",
     "typescript": "^7.1.2",
-    "vite-plus": "1.11.1"
+    "vite-plus": "1.12.0"
   },
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@11.25.0"
+  "packageManager": "pnpm@12.30.1"
 }

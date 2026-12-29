@@ -1,275 +1,118 @@
-.app {
-  max-width: 1280px;
+.shell {
+  max-width: 1180px;
   margin-inline: auto;
-  padding: 24px 16px 48px;
+  padding: 20px 16px 56px;
+}
 
-  header h1 {
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.titleBlock {
+  h1 {
     margin: 0;
     font-size: 20px;
-  }
-
-  header p {
-    color: var(--muted);
-    margin: 4px 0 0;
-  }
-
-  h2 {
-    font-size: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-    margin: 20px 0 8px;
-  }
-
-  h3 {
-    font-size: 13px;
     font-weight: 600;
-    margin: 14px 0 4px;
+    letter-spacing: -0.015em;
+    color: var(--text);
   }
 }
 
-.note {
-  color: var(--muted);
+.subtitle {
   margin: 4px 0 0;
-}
-
-.loading {
+  max-width: 64ch;
+  font-size: 13px;
   color: var(--muted);
-  margin: 4px 0 0;
-  padding: 24px;
-}
 
-/* The preview stays in view while the panels scroll beneath it. */
-.stage {
-  position: sticky;
-  top: 8px;
-  z-index: 10;
-  margin: 16px 0;
-  padding: 10px 20px 12px;
-  background: #000;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 12px 24px -12px #000;
-}
-
-/* The card edge: eight lights in a row, 0 on the left. */
-.strip {
-  max-width: 760px;
-  margin-inline: auto;
-  padding-bottom: 22px;
-}
-
-.lights,
-.indexes {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 14px;
-}
-
-.lights {
-  padding: 22px 8px 18px;
-
-  i {
-    height: 22px;
-    border-radius: 6px;
-  }
-}
-
-.indexes {
-  span {
-    position: relative;
-    text-align: center;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-
-    &:first-child b {
-      left: 0;
-      transform: none;
-    }
-
-    &:last-child b {
-      left: auto;
-      right: 0;
-      transform: none;
-    }
-  }
-
-  b {
-    position: absolute;
-    top: 20px;
-    left: 50%;
-    transform: translateX(-50%);
-    white-space: nowrap;
-    font-weight: 500;
+  code {
     font-size: 12px;
+    color: var(--text-secondary);
   }
 }
 
-/* What to do with the settings being tried: see them, then keep or drop them. */
-.actions {
+.main {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  max-width: 760px;
-  margin-inline: auto;
-}
-
-.status {
-  margin-inline-start: auto;
-  color: var(--muted);
-}
-
-.unsaved {
-  color: var(--accent);
-}
-
-.primary:not(:disabled) {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #0e0f12;
-  font-weight: 600;
-}
-
-.message {
-  margin: 6px 0 0;
-  text-align: center;
-  color: var(--accent);
-}
-
-.bad {
-  color: var(--bad);
-}
-
-.panels {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  flex-direction: column;
   gap: 16px;
-
-  > section {
-    min-width: 0;
-    padding: 16px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-
-    > h2:first-child {
-      margin-top: 0;
-    }
-  }
 }
 
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0;
-}
-
-.chosen {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* A setting: its name, its control, its value. */
-.field {
+.grid {
   display: grid;
-  grid-template-columns: 9.5em 1fr 4ch;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0;
-
-  select {
-    justify-self: start;
-  }
-
-  input[type="number"] {
-    justify-self: start;
-    width: 8ch;
-  }
-
-  output {
-    min-width: 3ch;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
 }
 
-.swatch {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  vertical-align: -1px;
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
-.queue {
-  list-style: none;
-  margin: 8px 0;
-  padding: 0;
-  min-height: 40px;
-
-  li {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 3px 0;
-  }
-}
-
-.empty {
-  color: var(--muted);
-}
-
-.program {
-  margin: 8px 0;
-
-  figcaption {
-    display: flex;
-    justify-content: space-between;
-    color: var(--muted);
-  }
-}
-
-.count {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.colors {
-  width: 100%;
-  border-collapse: collapse;
-
-  th {
-    text-align: left;
-    font-weight: 500;
-    color: var(--muted);
-  }
-
-  td {
-    padding: 3px 0;
-  }
-}
-
-.hex {
-  font:
-    12px/1.5 ui-monospace,
-    monospace;
-  color: var(--text);
-  background: #22252c;
+.stateCard {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px;
+  background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 5px 10px;
-  width: 9ch;
+  border-radius: var(--radius-md);
 }
 
-.hexBad {
-  border-color: var(--bad);
+.errorIcon {
+  color: var(--bad);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.stateBody {
+  h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+}
+
+.retryBtn {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--control);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+
+  &:hover {
+    background: var(--control-hover);
+  }
+}
+
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .shell {
+    padding: 14px 10px 40px;
+  }
 }

@@ -75,7 +75,9 @@ function runLeds(
 
 async function render(input: Scene): Promise<Rendering> {
   const result = await runLeds(["render"], JSON.stringify(input));
-  return parseRendering(JSON.parse(result.stdout));
+  const parsed = parseRendering(JSON.parse(result.stdout) as unknown);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.value;
 }
 
 /** Starts a program and returns the lights at each requested time after it. */
@@ -306,6 +308,7 @@ test("every change is accepted by the firmware and ends on the queue, in the har
       for (const front_led of [0, 7]) {
         for (const brightness of [255, 128]) {
           for (const snake of snakes) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- shares stateful WASM Engine and monotonic clock
             const rendering = await render(
               scene(states, announce, { front_led, brightness, snake }),
             );

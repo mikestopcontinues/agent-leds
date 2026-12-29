@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "svelte": {
+      "command": "node",
+      "args": ["prototype/node_modules/@sveltejs/mcp/dist/index.mjs"]
+    }
+  }
+}

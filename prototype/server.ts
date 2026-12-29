@@ -10,7 +10,14 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 
-import { isRecord } from "./src/service";
+import {
+  parseConfig,
+  parseNamedPalettes,
+  parsePlayRequest,
+  parseRendering,
+  parseScene,
+  parseShowRequest,
+} from "./src/service";
 
 export type LedsRunner = (args: string[], stdin?: string) => Promise<string>;
 
@@ -41,11 +48,8 @@ export function spawnLeds(args: string[], stdin = ""): Promise<string> {
   });
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw new Error("Expected a JSON object");
-  }
-  return value;
+function parseJson(raw: string): unknown {
+  return JSON.parse(raw) as unknown;
 }
 
 /** Creates the workshop API app; mounted by Vite in dev/preview and by Node in `pnpm start`. */
@@ -56,46 +60,48 @@ export function createWorkshopApp(runLeds: LedsRunner = spawnLeds): Hono {
 
   app.get("/api/palettes", async (c) => {
     const raw = await runLeds(["palette", "--json"]);
-    return c.json(JSON.parse(raw) as unknown);
+    const parsed = parseNamedPalettes(parseJson(raw));
+    if (!parsed.ok) return c.json({ error: parsed.error }, 502);
+    return c.json(parsed.value);
   });
 
   // Renders a scene as the service would.
   app.post("/api/render", async (c) => {
-    const scene: unknown = await c.req.json();
-    const raw = await runLeds(["render"], JSON.stringify(scene));
-    return c.json(JSON.parse(raw) as unknown);
+    const parsedScene = parseScene(await c.req.json());
+    if (!parsedScene.ok) return c.json({ error: parsedScene.error }, 400);
+    const raw = await runLeds(["render"], JSON.stringify(parsedScene.value));
+    const parsed = parseRendering(parseJson(raw));
+    if (!parsed.ok) return c.json({ error: parsed.error }, 502);
+    return c.json(parsed.value);
   });
 
   // Shows a scene on the device for a while.
   app.post("/api/show", async (c) => {
-    const body = asRecord(await c.req.json());
-    const seconds = Number(body.seconds);
-    if (!Number.isFinite(seconds) || seconds <= 0) {
-      return c.json({ error: "seconds must be a positive number" }, 400);
-    }
-    await runLeds(["show", "--seconds", String(seconds)], JSON.stringify(body.scene));
+    const parsed = parseShowRequest(await c.req.json());
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    await runLeds(
+      ["show", "--seconds", String(parsed.value.seconds)],
+      JSON.stringify(parsed.value.scene),
+    );
     return c.json(null);
   });
 
   // Shows a raw program on the device for a while.
   app.post("/api/play", async (c) => {
-    const body = asRecord(await c.req.json());
-    const seconds = Number(body.seconds);
-    if (typeof body.program !== "string") {
-      return c.json({ error: "program must be a string" }, 400);
-    }
-    if (!Number.isFinite(seconds) || seconds <= 0) {
-      return c.json({ error: "seconds must be a positive number" }, 400);
-    }
-    await runLeds(["play", "-", "--seconds", String(seconds)], body.program);
+    const parsed = parsePlayRequest(await c.req.json());
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    await runLeds(["play", "-", "--seconds", String(parsed.value.seconds)], parsed.value.program);
     return c.json(null);
   });
 
   // Saves every setting to the service and returns what it saved.
   app.post("/api/config", async (c) => {
-    const config: unknown = await c.req.json();
-    const raw = await runLeds(["configure"], JSON.stringify(config));
-    return c.json(JSON.parse(raw) as unknown);
+    const parsedConfig = parseConfig(await c.req.json());
+    if (!parsedConfig.ok) return c.json({ error: parsedConfig.error }, 400);
+    const raw = await runLeds(["configure"], JSON.stringify(parsedConfig.value));
+    const parsed = parseConfig(parseJson(raw));
+    if (!parsed.ok) return c.json({ error: parsed.error }, 502);
+    return c.json(parsed.value);
   });
 
   return app;

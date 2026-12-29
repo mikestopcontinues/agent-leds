@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { getRequestListener } from "@hono/node-server";
-import solid from "@solidjs/vite-plugin";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig, type Plugin } from "vite-plus";
 import { createWorkshopApp } from "./server";
 
@@ -56,7 +56,7 @@ function workshopServerPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [solid(), ...(process.env.VITEST ? [] : [workshopServerPlugin()])],
+  plugins: [svelte(), ...(process.env.VITEST ? [] : [workshopServerPlugin()])],
   server: {
     host: "127.0.0.1",
     port: PORT,
@@ -75,15 +75,26 @@ export default defineConfig({
   build: {
     target: "es2024",
   },
+  staged: {
+    "*.{ts,svelte,js,mjs,css,json}": "vp check --fix --deny-warnings",
+  },
   fmt: {
     singleQuote: false,
     semi: true,
     trailingComma: "all",
     printWidth: 100,
-    ignorePatterns: ["dist/**", "node_modules/**", "pnpm-lock.yaml", "vendor/**"],
+    ignorePatterns: [
+      "dist/**",
+      "node_modules/**",
+      "pnpm-lock.yaml",
+      "vendor/**",
+      "test-results/**",
+      "playwright-report/**",
+    ],
   },
   lint: {
-    plugins: ["typescript", "unicorn", "import", "oxc", "promise"],
+    plugins: ["typescript", "unicorn", "import", "oxc", "promise", "vitest"],
+    jsPlugins: ["./lint/workshop-plugin.js", "./lint/svelte5-plugin.js"],
     options: {
       typeAware: true,
       typeCheck: true,
@@ -91,29 +102,65 @@ export default defineConfig({
     categories: {
       correctness: "error",
       suspicious: "error",
+      perf: "error",
     },
     rules: {
       "no-console": "off",
+      eqeqeq: "error",
+      "no-var": "error",
+      "prefer-const": "error",
+      "import/no-cycle": "error",
       "import/no-unassigned-import": ["error", { allow: ["**/*.css"] }],
       "typescript/no-explicit-any": "error",
       "typescript/consistent-type-imports": "error",
       "typescript/no-floating-promises": "error",
       "typescript/no-misused-promises": "error",
+      "typescript/await-thenable": "error",
+      "typescript/only-throw-error": "error",
+      "typescript/prefer-promise-reject-errors": "error",
+      "typescript/switch-exhaustiveness-check": "error",
+      "typescript/no-deprecated": "error",
       "typescript/no-unnecessary-type-assertion": "error",
       "unicorn/prefer-node-protocol": "error",
+      "workshop/no-banned-stack-imports": "error",
+      "workshop/no-hardcoded-paths": "error",
+      "svelte5/no-svelte4-legacy": "error",
+      "svelte5/no-pushstate-in-effect": "error",
     },
     overrides: [
       {
-        files: ["**/*.test.ts"],
+        files: ["src/color.ts", "src/service.ts", "src/result.ts"],
+        rules: {
+          "workshop/no-throw-in-pure": "error",
+        },
+      },
+      {
+        files: ["**/*.d.ts"],
+        rules: {
+          "typescript/consistent-type-imports": [
+            "error",
+            { prefer: "type-imports", disallowTypeAnnotations: false },
+          ],
+        },
+      },
+      {
+        files: ["**/*.test.ts", "e2e/**/*.ts"],
         rules: {
           "typescript/no-non-null-assertion": "off",
+          "vitest/no-conditional-expect": "off",
         },
       },
     ],
-    ignorePatterns: ["dist/**", "node_modules/**", "vendor/**"],
+    ignorePatterns: [
+      "dist/**",
+      "node_modules/**",
+      "vendor/**",
+      "test-results/**",
+      "playwright-report/**",
+    ],
   },
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "lint/**/*.test.ts"],
     environment: "node",
     globals: false,
     testTimeout: 30_000,

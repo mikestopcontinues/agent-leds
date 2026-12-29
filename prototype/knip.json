@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/main.ts", "lint/*.js", "scripts/*.mjs"],
+  "project": ["src/**/*.{ts,svelte}", "lint/**/*.{js,ts}", "e2e/**/*.ts", "scripts/**/*.mjs"],
+  "ignoreBinaries": ["agent-leds"],
+  "ignoreDependencies": ["@sveltejs/mcp", "@sveltejs/ts-content-mapper"]
+}

@@ -55,7 +55,9 @@ function exec(command: string, args: string[], stdin = ""): Promise<string> {
 
 async function render(scene: Scene): Promise<Rendering> {
   const output = await exec("agent-leds", ["render"], JSON.stringify(scene));
-  return parseRendering(JSON.parse(output));
+  const parsed = parseRendering(JSON.parse(output) as unknown);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.value;
 }
 
 const decode = (value: number) =>
@@ -130,10 +132,13 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 /** Writes frames, each shown for its duration, as an animated WebP that loops. */
 async function animate(name: string, frames: { pixels: Uint8Array; ms: number }[]): Promise<void> {
   const folder = await mkdtemp(join(tmpdir(), "agent-leds-previews-"));
+  const files = frames.map((frame, index) => ({
+    file: join(folder, `${String(index)}.pam`),
+    frame,
+  }));
+  await Promise.all(files.map(({ file, frame }) => writeFile(file, pam(frame.pixels))));
   const args = ["-loop", "0", "-min_size"];
-  for (const [index, frame] of frames.entries()) {
-    const file = join(folder, `${index}.pam`);
-    await writeFile(file, pam(frame.pixels));
+  for (const { file, frame } of files) {
     args.push("-lossy", "-q", "75", "-m", "6", "-d", String(frame.ms), file);
   }
   await exec("img2webp", [...args, "-o", join(OUT, `${name}.webp`)]);
@@ -191,12 +196,19 @@ const changes: [string, State[], State[], State | null][] = [
   ["read", ["stopped", "working", "working"], ["working", "working"], null],
 ];
 for (const [name, from, to, announce] of changes) {
-  await animate(name, await change(from, to, announce, defaults));
+  // oxlint-disable-next-line eslint/no-await-in-loop -- shares a stateful WASM Engine instance across frames
+  const frames = await change(from, to, announce, defaults);
+  // oxlint-disable-next-line eslint/no-await-in-loop -- write preview WebP sequentially to keep logs ordered
+  await animate(name, frames);
   console.log(`${name}.webp`);
 }
 
-const palettes = parseNamedPalettes(JSON.parse(await exec("agent-leds", ["palette", "--json"])));
-for (const palette of palettes) {
+const palettesResult = parseNamedPalettes(
+  JSON.parse(await exec("agent-leds", ["palette", "--json"])) as unknown,
+);
+if (!palettesResult.ok) throw new Error(palettesResult.error);
+for (const palette of palettesResult.value) {
+  // oxlint-disable-next-line eslint/no-await-in-loop -- shares a stateful WASM Engine instance across palettes
   const { steady } = await render({
     states: ["error", "question", "stopped", "working"],
     announce: null,
@@ -204,6 +216,7 @@ for (const palette of palettes) {
     config: { ...defaults, colors: palette.colors },
   });
   engine.parse(steady, 0);
+  // oxlint-disable-next-line eslint/no-await-in-loop -- write palette WebP sequentially after stepping engine
   await still(`palette-${palette.name}`, draw(engine.step(5000)));
   console.log(`palette-${palette.name}.webp`);
 }

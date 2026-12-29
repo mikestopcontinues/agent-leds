@@ -1,0 +1,8 @@
+{
+  "dep": "prod,dev,optional,peer",
+  "deep": true,
+  "upgrade": true,
+  "target": "latest",
+  "rejectVersion": "/^=/",
+  "reject": []
+}

@@ -1,0 +1,154 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+
+  h2 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+}
+
+.activeTag,
+.customTag {
+  padding: 1px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border-radius: 999px;
+}
+
+.activeTag {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.customTag {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.palettes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.paletteBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+
+  &:hover {
+    color: var(--text);
+    border-color: var(--line-strong);
+  }
+}
+
+.chosen {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+
+  th {
+    padding: 0 6px 8px 0;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+
+  td {
+    padding: 7px 6px 7px 0;
+    border-bottom: 1px solid rgb(255 255 255 / 4%);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+}
+
+.stateCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stateName {
+  font-size: 13px;
+  text-transform: capitalize;
+  color: var(--text);
+}
+
+.picker {
+  width: 34px;
+  height: 28px;
+  padding: 2px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--line-strong);
+  }
+}
+
+.sentCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sentHex {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}

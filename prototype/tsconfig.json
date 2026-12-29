@@ -4,13 +4,20 @@
     "module": "Preserve",
     "moduleResolution": "bundler",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "jsx": "preserve",
-    "jsxImportSource": "@solidjs/web",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["node", "vite-plus/client"]
+    "types": ["node", "vite-plus/client", "svelte"]
   },
-  "include": ["server.ts", "previews.ts", "vite.config.ts", "src"]
+  "include": [
+    "server.ts",
+    "previews.ts",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "lint/**/*.ts",
+    "e2e/**/*.ts"
+  ]
 }
